@@ -16,7 +16,7 @@ import {
   PhoneIcon,
   DownloadIcon
 } from './icons';
-import { formatRupiah, formatDate, parseAppointmentNotes } from '../lib/helpers';
+import { formatRupiah, formatDate, parseAppointmentNotes, getAdminByPeriod } from '../lib/helpers';
 import { LIST_PSIKOLOG, THERAPIST_INCENTIVE_SERVICES, THERAPIST_INCENTIVE_SESSION_THRESHOLD } from '../lib/constants';
 import { exportPsychologistReportDocx, exportTherapistProgressDocx } from '../lib/docxExport';
 
@@ -267,7 +267,7 @@ export default function PatientAccordionRow({
 
           <div className="space-y-3">
             {sessions.map((item, idx) => {
-              const meta = parseAppointmentNotes(item.notes);
+              const meta = parseAppointmentNotes(item.notes, item.booking_date);
               const isDirectTherapy = item.doctor_name === 'Layanan Langsung Terapis';
               const docLower = (item.doctor_name || '').toLowerCase();
               const currentNameLower = (userName || '').toLowerCase();
@@ -291,7 +291,7 @@ export default function PatientAccordionRow({
               } else if (hasTherapistAccess && isMyTherapistPatient) {
                 canReadNotes = true;
               }
-              // Catatan: Admin (Fauzan) strictly canReadNotes = false (Privasi Medis)
+              // Catatan: Admin (Suparnoto) strictly canReadNotes = false (Privasi Medis)
 
               const itemAdminFee = Number(item.admin_fee ?? 0);
               const itemTotalPrice = Number(item.price ?? 0);
@@ -358,7 +358,7 @@ export default function PatientAccordionRow({
                         <p className="text-[11px] text-slate-500 font-medium">Petugas Handle By:</p>
                         <p className="font-bold text-slate-800 text-xs mt-0.5 flex items-center gap-1">
                           <UserIcon className="w-3.5 h-3.5 text-slate-600" />
-                          {meta.handleBy || 'Fauzan'}
+                          {meta.handleBy || getAdminByPeriod(item.booking_date)}
                         </p>
                       </div>
 

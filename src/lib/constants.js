@@ -68,8 +68,18 @@ export const THERAPIST_INCENTIVE_SERVICES = [
 export const THERAPIST_INCENTIVE_SESSION_THRESHOLD = 8; // Per berapa sesi insentif cair
 
 
-// MASTER PETUGAS HANDLE BY ADMIN (MURNI FAUZAN)
+// KONFIGURASI PENANGGUNG JAWAB ADMIN BERDASARKAN PERIODE WAKTU
+// - Periode Oktober 2026 & November 2026 (< 2026-12-01): "Fauzan" (Fauzan Hamdani)
+// - Periode Desember 2026 dan seterusnya (>= 2026-12-01): "Suparnoto"
+export const ADMIN_TRANSITION_DATE = '2026-12-01';
+export const HISTORICAL_ADMIN_NAME = 'Fauzan';
+export const CURRENT_ACTIVE_ADMIN_NAME = 'Suparnoto';
+
+// MASTER PETUGAS HANDLE BY ADMIN
+// Suparnoto sebagai pilihan utama/default (aktif efektif 1 Des 2026),
+// Fauzan tetap tersedia untuk arsip historis & filter periode Okt–Nov 2026.
 export const ADMIN_HANDLERS = [
+  'Suparnoto',
   'Fauzan',
   'Shima',
   'Silviyah',

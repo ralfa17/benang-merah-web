@@ -1,6 +1,206 @@
 import ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
-import { SERVICE_PRICES, ADMIN_HANDLERS, PAYMENT_METHODS } from './constants';
+import {
+  SERVICE_PRICES,
+  ADMIN_HANDLERS,
+  PAYMENT_METHODS,
+  HISTORICAL_ADMIN_NAME,
+  CURRENT_ACTIVE_ADMIN_NAME
+} from './constants';
+
+// ============================================================
+// HELPER TERPUSAT: PENANGGUNG JAWAB ADMIN BERDASARKAN PERIODE
+// - Oktober 2026 & November 2026 (< 2026-12-01): "Fauzan"
+// - Desember 2026 & seterusnya (>= 2026-12-01): "Suparnoto"
+// ============================================================
+
+/**
+ * Mengembalikan nama Admin Penanggung Jawab berdasarkan bulan & tahun:
+ * @param {number|string} month - Bulan 1-12 (0 = Semua Bulan)
+ * @param {number|string} year - Tahun (misal: 2026)
+ * @returns {'Fauzan'|'Suparnoto'}
+ */
+export const getActiveAdmin = (month, year) => {
+  const now = new Date();
+  const targetYear = year !== undefined && year !== null && year !== '' ? Number(year) : now.getFullYear();
+  const targetMonth = month !== undefined && month !== null && month !== '' ? Number(month) : (now.getMonth() + 1);
+
+  if (isNaN(targetYear)) {
+    return CURRENT_ACTIVE_ADMIN_NAME;
+  }
+
+  if (targetYear < 2026) {
+    return HISTORICAL_ADMIN_NAME; // 'Fauzan'
+  }
+
+  if (targetYear === 2026) {
+    // Januari s/d November 2026 (khususnya Oktober & November 2026) -> Fauzan
+    if (targetMonth >= 1 && targetMonth <= 11) {
+      return HISTORICAL_ADMIN_NAME;
+    }
+    // Desember 2026 -> Suparnoto
+    if (targetMonth === 12) {
+      return CURRENT_ACTIVE_ADMIN_NAME;
+    }
+    // Bulan = 0 ("Semua Bulan") -> default ke admin aktif terkini
+    return CURRENT_ACTIVE_ADMIN_NAME;
+  }
+
+  // Tahun 2027 ke atas -> Suparnoto
+  return CURRENT_ACTIVE_ADMIN_NAME;
+};
+
+/**
+ * Mengembalikan nama Admin Penanggung Jawab berdasarkan tanggal atau string periode:
+ * - Periode Oktober 2026 & November 2026 (< 2026-12-01): "Fauzan"
+ * - Periode Desember 2026 dan seterusnya (>= 2026-12-01): "Suparnoto"
+ */
+export const getAdminByPeriod = (dateInput = new Date()) => {
+  if (!dateInput) {
+    const now = new Date();
+    return getActiveAdmin(now.getMonth() + 1, now.getFullYear());
+  }
+
+  if (dateInput instanceof Date && !isNaN(dateInput.getTime())) {
+    return getActiveAdmin(dateInput.getMonth() + 1, dateInput.getFullYear());
+  }
+
+  const str = String(dateInput).trim();
+
+  // Format ISO 'YYYY-MM-DD...' atau 'YYYY-MM'
+  const isoMatch = str.match(/^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?/);
+  if (isoMatch) {
+    const yr = parseInt(isoMatch[1], 10);
+    const mo = parseInt(isoMatch[2], 10);
+    return getActiveAdmin(mo, yr);
+  }
+
+  // Format label bulan Indonesia, misal "Oktober 2026", "November 2026", "Desember 2026"
+  const lower = str.toLowerCase();
+  const yearMatch = lower.match(/\b(20\d{2})\b/);
+  if (yearMatch) {
+    const yr = parseInt(yearMatch[1], 10);
+    const fullMonths = [
+      'januari', 'februari', 'maret', 'april', 'mei', 'juni',
+      'juli', 'agustus', 'september', 'oktober', 'november', 'desember'
+    ];
+    const fullIdx = fullMonths.findIndex((m) => lower.includes(m));
+    if (fullIdx !== -1) {
+      return getActiveAdmin(fullIdx + 1, yr);
+    }
+    const shortMonths = ['jan', 'feb', 'mar', 'apr', 'mei', 'jun', 'jul', 'agu', 'sep', 'okt', 'nov', 'des'];
+    const shortIdx = shortMonths.findIndex((m) => lower.includes(m));
+    if (shortIdx !== -1) {
+      return getActiveAdmin(shortIdx + 1, yr);
+    }
+  }
+
+  const parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) {
+    return getActiveAdmin(parsed.getMonth() + 1, parsed.getFullYear());
+  }
+
+  return CURRENT_ACTIVE_ADMIN_NAME;
+};
+
+/**
+ * Menentukan Penanggung Jawab Admin untuk tampilan ringkasan filter dashboard / ekspor laporan.
+ * Menjaga agar periode historis (Okt-Nov 2026) tetap menampilkan "Fauzan" dan >= Des 2026 menampilkan "Suparnoto".
+ */
+export const resolveReportAdmin = (recordsList = [], { month, year, monthLabel = '', date = '', startDate = '', endDate = '' } = {}) => {
+  if (date) {
+    const admin = getAdminByPeriod(date);
+    return {
+      adminName: admin,
+      signerDisplay: admin === HISTORICAL_ADMIN_NAME ? 'Fauzan Hamdani (Fauzan)' : CURRENT_ACTIVE_ADMIN_NAME,
+      shortName: admin,
+      isMixed: false,
+      periodDisplay: formatDate(date)
+    };
+  }
+
+  if (startDate || endDate) {
+    const checkStart = startDate || endDate;
+    const checkEnd = endDate || startDate;
+    const startAdmin = getAdminByPeriod(checkStart);
+    const endAdmin = getAdminByPeriod(checkEnd);
+    const isMixed = startAdmin !== endAdmin;
+    return {
+      adminName: isMixed ? `${HISTORICAL_ADMIN_NAME} (Okt–Nov 2026) & ${CURRENT_ACTIVE_ADMIN_NAME} (Mulai Des 2026)` : startAdmin,
+      signerDisplay: isMixed
+        ? `${CURRENT_ACTIVE_ADMIN_NAME} (Des 2026+) / Fauzan Hamdani (Okt–Nov 2026)`
+        : (startAdmin === HISTORICAL_ADMIN_NAME ? 'Fauzan Hamdani (Fauzan)' : CURRENT_ACTIVE_ADMIN_NAME),
+      shortName: endAdmin,
+      isMixed,
+      periodDisplay: `${startDate ? formatDate(startDate) : 'Awal'} s/d ${endDate ? formatDate(endDate) : 'Akhir'}`
+    };
+  }
+
+  if (month !== undefined && month !== null && Number(month) > 0 && year) {
+    const admin = getActiveAdmin(month, year);
+    return {
+      adminName: admin,
+      signerDisplay: admin === HISTORICAL_ADMIN_NAME ? 'Fauzan Hamdani (Fauzan)' : CURRENT_ACTIVE_ADMIN_NAME,
+      shortName: admin,
+      isMixed: false,
+      periodDisplay: monthLabel || `${month}/${year}`
+    };
+  }
+
+  // Jika monthLabel diberikan untuk bulan spesifik (bukan "Semua Bulan")
+  if (monthLabel && !monthLabel.toLowerCase().includes('semua')) {
+    const admin = getAdminByPeriod(monthLabel);
+    return {
+      adminName: admin,
+      signerDisplay: admin === HISTORICAL_ADMIN_NAME ? 'Fauzan Hamdani (Fauzan)' : CURRENT_ACTIVE_ADMIN_NAME,
+      shortName: admin,
+      isMixed: false,
+      periodDisplay: monthLabel
+    };
+  }
+
+  // Analisa dataset (untuk Semua Bulan atau Quick Excel penuh)
+  let hasHistorical = false;
+  let hasCurrent = false;
+  (recordsList || []).forEach((item) => {
+    const d = item?.booking_date || item?.shift_date;
+    if (!d) return;
+    if (getAdminByPeriod(d) === HISTORICAL_ADMIN_NAME) {
+      hasHistorical = true;
+    } else {
+      hasCurrent = true;
+    }
+  });
+
+  if (hasHistorical && hasCurrent) {
+    return {
+      adminName: `${HISTORICAL_ADMIN_NAME} (Okt–Nov 2026) & ${CURRENT_ACTIVE_ADMIN_NAME} (Mulai Des 2026)`,
+      signerDisplay: `${CURRENT_ACTIVE_ADMIN_NAME} (Aktif Des 2026+) / Fauzan Hamdani (Okt–Nov 2026)`,
+      shortName: CURRENT_ACTIVE_ADMIN_NAME,
+      isMixed: true,
+      periodDisplay: monthLabel || 'Seluruh Periode (Okt 2026 – Sekarang)'
+    };
+  }
+
+  if (hasHistorical && !hasCurrent) {
+    return {
+      adminName: HISTORICAL_ADMIN_NAME,
+      signerDisplay: 'Fauzan Hamdani (Fauzan)',
+      shortName: HISTORICAL_ADMIN_NAME,
+      isMixed: false,
+      periodDisplay: monthLabel || 'Periode Oktober – November 2026'
+    };
+  }
+
+  const nowAdmin = getAdminByPeriod(new Date());
+  return {
+    adminName: nowAdmin,
+    signerDisplay: nowAdmin === HISTORICAL_ADMIN_NAME ? 'Fauzan Hamdani (Fauzan)' : CURRENT_ACTIVE_ADMIN_NAME,
+    shortName: nowAdmin,
+    isMixed: false,
+    periodDisplay: monthLabel || 'Periode Aktif (Mulai Desember 2026)'
+  };
+};
 
 export const formatRupiah = (num) => {
   const n = Number(num) || 0;
@@ -38,20 +238,26 @@ export const normalizePatientName = (name) => {
 };
 
 // Ekstrak data terstruktur dari field notes
-export const parseAppointmentNotes = (rawNotes = '') => {
+export const parseAppointmentNotes = (rawNotes = '', fallbackDate = null) => {
   const notes = String(rawNotes || '');
 
   // Ekstrak Nomor HP
   const phoneMatch = notes.match(/HP:\s*([0-9+]+)/i);
   const phone = phoneMatch ? phoneMatch[1].trim() : '';
 
-  // Ekstrak Handle By Admin
+  // Ekstrak Handle By Admin dengan tetap mempertahankan data historis Fauzan (Okt-Nov 2026)
+  const periodFallbackAdmin = getAdminByPeriod(fallbackDate || new Date());
   const handleMatch = notes.match(/\[Handle By:\s*([^\]]+)\]/i);
   let handleBy = handleMatch ? handleMatch[1].trim() : '';
-  if (!ADMIN_HANDLERS.includes(handleBy)) {
-    // Cari yang cocok sebagian jika format sedikit berbeda
+  if (!handleBy) {
+    handleBy = periodFallbackAdmin;
+  } else if (handleBy.toLowerCase().includes('fauzan')) {
+    handleBy = HISTORICAL_ADMIN_NAME; // JANGAN timpa Fauzan
+  } else if (handleBy.toLowerCase().includes('suparnoto')) {
+    handleBy = CURRENT_ACTIVE_ADMIN_NAME;
+  } else if (!ADMIN_HANDLERS.includes(handleBy)) {
     const found = ADMIN_HANDLERS.find(h => handleBy.toLowerCase().includes(h.toLowerCase()));
-    handleBy = found || ADMIN_HANDLERS[0];
+    handleBy = found || periodFallbackAdmin;
   }
 
   // Ekstrak Metode Bayar
@@ -136,7 +342,7 @@ export const parseAppointmentNotes = (rawNotes = '') => {
 export const buildAppointmentNotes = ({
   patientName,
   patientPhone,
-  handleBy = 'Fauzan',
+  handleBy = getAdminByPeriod(new Date()),
   paymentMethod = 'QRIS',
   voucherCode = '',
   discountAmount = 0,
@@ -204,7 +410,7 @@ export const groupAppointmentsByPatient = (appointmentsList) => {
         patientKey: key,
         patientName: rawName || 'Tanpa Nama',
         age: item.age || 0,
-        phone: parseAppointmentNotes(item.notes).phone,
+        phone: parseAppointmentNotes(item.notes, item.booking_date).phone,
         doctorName: item.doctor_name || '',
         assignedTherapist: item.assigned_terapis || '',
         sessions: [],
@@ -221,7 +427,7 @@ export const groupAppointmentsByPatient = (appointmentsList) => {
     }
     if (!group.age && item.age) group.age = item.age;
     if (!group.phone) {
-      const p = parseAppointmentNotes(item.notes).phone;
+      const p = parseAppointmentNotes(item.notes, item.booking_date).phone;
       if (p) group.phone = p;
     }
   });
@@ -277,7 +483,7 @@ export const exportFinancialCsv = (appointmentsList) => {
   ];
 
   const rows = appointmentsList.map((item, index) => {
-    const meta = parseAppointmentNotes(item.notes);
+    const meta = parseAppointmentNotes(item.notes, item.booking_date);
     const adminFee = Number(item.admin_fee ?? 30000);
     const totalBayar = Number(item.price ?? 30000);
     const hasVoucher = meta.voucherCode === 'OPENING100K';
@@ -465,12 +671,119 @@ const addPaymentSummaryBlock = (worksheet, { totalAll = 0, totalLunas = 0, total
   });
 };
 
+// HELPER: Tambahkan Header Judul & Metadata Penanggung Jawab Periode di Atas Tabel Excel
+const addReportMetadataHeader = (worksheet, { title, metaPairs = [], totalCols = 11 }) => {
+  const rowsToInsert = [
+    [title],
+    ['KLINIK PSIKOLOGI & LAYANAN TERPADU BENANG MERAH'],
+    [''],
+    ...metaPairs.map(([label, val]) => [label, '', '', val]),
+    ['']
+  ];
+
+  worksheet.spliceRows(1, 0, ...rowsToInsert);
+
+  worksheet.mergeCells(1, 1, 1, totalCols);
+  worksheet.mergeCells(2, 1, 2, totalCols);
+
+  const r1 = worksheet.getRow(1);
+  r1.height = 24;
+  const c1 = worksheet.getCell(1, 1);
+  c1.font = { name: 'Segoe UI', size: 14, bold: true, color: { argb: 'FF701A24' } };
+  c1.alignment = { vertical: 'middle', horizontal: 'center' };
+
+  const r2 = worksheet.getRow(2);
+  r2.height = 18;
+  const c2 = worksheet.getCell(2, 1);
+  c2.font = { name: 'Segoe UI', size: 10, bold: true, color: { argb: 'FF54121B' } };
+  c2.alignment = { vertical: 'middle', horizontal: 'center' };
+
+  const valEndCol = Math.min(totalCols, Math.max(6, Math.min(totalCols, 10)));
+  metaPairs.forEach((_, idx) => {
+    const rowIdx = 4 + idx;
+    const rowObj = worksheet.getRow(rowIdx);
+    rowObj.height = 19;
+    worksheet.mergeCells(rowIdx, 1, rowIdx, 3);
+    worksheet.mergeCells(rowIdx, 4, rowIdx, valEndCol);
+
+    const lblCell = worksheet.getCell(rowIdx, 1);
+    lblCell.font = { name: 'Segoe UI', size: 10, bold: true, color: { argb: 'FF2C1810' } };
+    lblCell.alignment = { vertical: 'middle', horizontal: 'left' };
+
+    const valCell = worksheet.getCell(rowIdx, 4);
+    valCell.font = { name: 'Segoe UI', size: 10, bold: true, color: { argb: 'FF701A24' } };
+    valCell.alignment = { vertical: 'middle', horizontal: 'left' };
+  });
+
+  return 1 + rowsToInsert.length; // Index baris header tabel utama
+};
+
+// HELPER: Tambahkan Blok Tanda Tangan & Pengesahan Laporan Sesuai Periode Admin
+const addReportSignatureBlock = (worksheet, { periodDisplay, adminInfo, extraRoleLabel = '', extraSignerName = '', totalCols = 11 }) => {
+  worksheet.addRow([]);
+  const todayFormatted = formatDate(new Date().toISOString().slice(0, 10));
+  const rightStart = Math.max(extraSignerName ? 6 : 4, totalCols - 3);
+  const rightEnd = totalCols;
+
+  const setMergedText = (row, startCol, endCol, text, fontOpts = {}, align = 'center') => {
+    const cell = row.getCell(startCol);
+    cell.value = text;
+    cell.font = { name: 'Segoe UI', size: 10, color: { argb: 'FF1E293B' }, ...fontOpts };
+    cell.alignment = { vertical: 'middle', horizontal: align };
+    if (endCol > startCol) {
+      worksheet.mergeCells(row.number, startCol, row.number, endCol);
+    }
+  };
+
+  // Tanggal pengesahan
+  const dateRow = worksheet.addRow([]);
+  dateRow.height = 18;
+  setMergedText(dateRow, rightStart, rightEnd, `Cirebon, ${todayFormatted}`);
+
+  // Jabatan penandatangan
+  const roleRow = worksheet.addRow([]);
+  roleRow.height = 18;
+  if (extraSignerName) {
+    setMergedText(roleRow, 1, 4, extraRoleLabel || 'Tenaga Ahli Penanggung Jawab,', { bold: true });
+  }
+  setMergedText(roleRow, rightStart, rightEnd, 'Penanggung Jawab Admin Klinik,', { bold: true });
+
+  // Keterangan periode
+  const periodRow = worksheet.addRow([]);
+  periodRow.height = 16;
+  setMergedText(periodRow, rightStart, rightEnd, `Periode: ${periodDisplay || adminInfo.periodDisplay}`, { size: 9, italic: true, color: { argb: 'FF64748B' } });
+
+  // Ruang tanda tangan
+  const sp1 = worksheet.addRow([]);
+  sp1.height = 20;
+  const sp2 = worksheet.addRow([]);
+  sp2.height = 20;
+
+  // Nama penandatangan
+  const nameRow = worksheet.addRow([]);
+  nameRow.height = 20;
+  if (extraSignerName) {
+    setMergedText(nameRow, 1, 4, extraSignerName, { bold: true, underline: true, color: { argb: 'FF701A24' } });
+  }
+  setMergedText(nameRow, rightStart, rightEnd, adminInfo.signerDisplay, { bold: true, underline: true, color: { argb: 'FF701A24' } });
+
+  // Instansi
+  const orgRow = worksheet.addRow([]);
+  orgRow.height = 16;
+  if (extraSignerName) {
+    setMergedText(orgRow, 1, 4, 'Klinik Psikologi Benang Merah', { size: 9, color: { argb: 'FF64748B' } });
+  }
+  setMergedText(orgRow, rightStart, rightEnd, 'Klinik Psikologi Benang Merah', { size: 9, color: { argb: 'FF64748B' } });
+};
+
 // EXPORT REKAP KEUANGAN KE EXCEL NATIVE (.XLSX MURNI DENGAN STYLING STATUS & BREAKDOWN NOMINAL)
-export const exportFinancialExcel = async (appointmentsList, monthLabel = '') => {
+export const exportFinancialExcel = async (appointmentsList, monthLabel = '', periodMeta = {}) => {
   if (!appointmentsList || appointmentsList.length === 0) {
     alert('Belum ada data pendaftaran untuk diunduh.');
     return;
   }
+
+  const adminInfo = resolveReportAdmin(appointmentsList, { ...periodMeta, monthLabel });
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Klinik Benang Merah';
@@ -497,7 +810,17 @@ export const exportFinancialExcel = async (appointmentsList, monthLabel = '') =>
     { header: 'Status Pembayaran', key: 'status', width: 18 }
   ];
 
-  formatHeaderRow(worksheet.getRow(1));
+  const headerRowIdx = addReportMetadataHeader(worksheet, {
+    title: 'LAPORAN REKAPITULASI KEUANGAN & PASIEN',
+    metaPairs: [
+      ['Periode Laporan:', adminInfo.periodDisplay],
+      ['Penanggung Jawab Admin:', adminInfo.adminName],
+      ['Tanggal Ekspor:', formatDate(new Date().toISOString().slice(0, 10))]
+    ],
+    totalCols: 15
+  });
+
+  formatHeaderRow(worksheet.getRow(headerRowIdx));
 
   let totalAllRevenue = 0;
   let totalAdminRevenue = 0;
@@ -508,7 +831,7 @@ export const exportFinancialExcel = async (appointmentsList, monthLabel = '') =>
   let countPending = 0;
 
   appointmentsList.forEach((item, index) => {
-    const meta = parseAppointmentNotes(item.notes);
+    const meta = parseAppointmentNotes(item.notes, item.booking_date);
     const adminFee = Number(item.admin_fee ?? 30000);
     const totalBayar = Number(item.price ?? 30000);
     const hasVoucher = meta.voucherCode === 'OPENING100K';
@@ -543,7 +866,7 @@ export const exportFinancialExcel = async (appointmentsList, monthLabel = '') =>
       admin_fee: adminFee,
       total_price: totalBayar,
       payment_method: meta.paymentMethod || 'QRIS',
-      handle_by: meta.handleBy || 'Fauzan',
+      handle_by: meta.handleBy || getAdminByPeriod(item.booking_date),
       status: statusText
     });
 
@@ -617,17 +940,26 @@ export const exportFinancialExcel = async (appointmentsList, monthLabel = '') =>
     countPending
   });
 
+  // Blok Tanda Tangan / Pengesahan Sesuai Periode Admin
+  addReportSignatureBlock(worksheet, {
+    periodDisplay: adminInfo.periodDisplay,
+    adminInfo,
+    totalCols: 15
+  });
+
   const dateStr = new Date().toISOString().slice(0, 10);
   const suffix = monthLabel ? `_${monthLabel.replace(/\s+/g, '_')}` : '';
   await saveExcelJsWorkbook(workbook, `Rekap_Keuangan_BenangMerah${suffix}_${dateStr}.xlsx`);
 };
 
 // EXPORT PROGRESS REKAM MEDIS TERAPIS KE EXCEL NATIVE (.XLSX DENGAN STYLING STATUS & BREAKDOWN NOMINAL)
-export const exportTherapistExcel = async (myPatients, userName, monthLabel = '') => {
+export const exportTherapistExcel = async (myPatients, userName, monthLabel = '', periodMeta = {}) => {
   if (!myPatients || myPatients.length === 0) {
     alert(`Belum ada data pasien rujukan khusus untuk ${userName}.`);
     return;
   }
+
+  const adminInfo = resolveReportAdmin(myPatients, { ...periodMeta, monthLabel });
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Klinik Benang Merah';
@@ -650,7 +982,17 @@ export const exportTherapistExcel = async (myPatients, userName, monthLabel = ''
     { header: 'Status Pembayaran', key: 'status', width: 18 }
   ];
 
-  formatHeaderRow(worksheet.getRow(1));
+  const headerRowIdx = addReportMetadataHeader(worksheet, {
+    title: 'LAPORAN REKAPITULASI PROGRESS TERAPI ANAK',
+    metaPairs: [
+      ['Terapis Penanggung Jawab:', userName || '-'],
+      ['Periode Laporan:', adminInfo.periodDisplay],
+      ['Penanggung Jawab Admin:', adminInfo.adminName]
+    ],
+    totalCols: 11
+  });
+
+  formatHeaderRow(worksheet.getRow(headerRowIdx));
 
   let totalAllRevenue = 0;
   let totalDanaLunas = 0;
@@ -753,17 +1095,27 @@ export const exportTherapistExcel = async (myPatients, userName, monthLabel = ''
     countPending
   });
 
+  addReportSignatureBlock(worksheet, {
+    periodDisplay: adminInfo.periodDisplay,
+    adminInfo,
+    extraRoleLabel: 'Terapis Penanggung Jawab,',
+    extraSignerName: userName,
+    totalCols: 11
+  });
+
   const dateStr = new Date().toISOString().slice(0, 10);
   const suffix = monthLabel ? `_${monthLabel.replace(/\s+/g, '_')}` : '';
   await saveExcelJsWorkbook(workbook, `Rekap_Medis_${userName.replace(/[^a-zA-Z0-9]/g, '_')}${suffix}_${dateStr}.xlsx`);
 };
 
 // EXPORT REKAP KONSELING & REKAM MEDIS PSIKOLOG KE EXCEL NATIVE (.XLSX DENGAN STYLING STATUS & BREAKDOWN NOMINAL)
-export const exportPsychologistExcel = async (myPatients, userName, monthLabel = '') => {
+export const exportPsychologistExcel = async (myPatients, userName, monthLabel = '', periodMeta = {}) => {
   if (!myPatients || myPatients.length === 0) {
     alert(`Belum ada data pendaftaran/konseling untuk ${userName}.`);
     return;
   }
+
+  const adminInfo = resolveReportAdmin(myPatients, { ...periodMeta, monthLabel });
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Klinik Benang Merah';
@@ -789,7 +1141,17 @@ export const exportPsychologistExcel = async (myPatients, userName, monthLabel =
     { header: 'Status Pembayaran', key: 'status', width: 18 }
   ];
 
-  formatHeaderRow(worksheet.getRow(1));
+  const headerRowIdx = addReportMetadataHeader(worksheet, {
+    title: 'LAPORAN REKAPITULASI KONSELING & REKAM MEDIS PSIKOLOG',
+    metaPairs: [
+      ['Psikolog Penanggung Jawab:', userName || '-'],
+      ['Periode Laporan:', adminInfo.periodDisplay],
+      ['Penanggung Jawab Admin:', adminInfo.adminName]
+    ],
+    totalCols: 14
+  });
+
+  formatHeaderRow(worksheet.getRow(headerRowIdx));
 
   let totalAllRevenue = 0;
   let totalDanaLunas = 0;
@@ -798,7 +1160,7 @@ export const exportPsychologistExcel = async (myPatients, userName, monthLabel =
   let countPending = 0;
 
   myPatients.forEach((item, index) => {
-    const meta = parseAppointmentNotes(item.notes);
+    const meta = parseAppointmentNotes(item.notes, item.booking_date);
     const terapisPendamping = item.assigned_terapis || meta.internalReferral || 'Tidak Ada';
     const isLunas = (item.status || '').toLowerCase() === 'lunas';
     const statusText = isLunas ? 'LUNAS' : 'PENDING';
@@ -900,6 +1262,14 @@ export const exportPsychologistExcel = async (myPatients, userName, monthLabel =
     countPending
   });
 
+  addReportSignatureBlock(worksheet, {
+    periodDisplay: adminInfo.periodDisplay,
+    adminInfo,
+    extraRoleLabel: 'Psikolog Penanggung Jawab,',
+    extraSignerName: userName,
+    totalCols: 14
+  });
+
   const dateStr = new Date().toISOString().slice(0, 10);
   const suffix = monthLabel ? `_${monthLabel.replace(/\s+/g, '_')}` : '';
   await saveExcelJsWorkbook(workbook, `Rekap_Konseling_${userName.replace(/[^a-zA-Z0-9]/g, '_')}${suffix}_${dateStr}.xlsx`);
@@ -977,6 +1347,9 @@ export const exportAdminShiftExcel = async (reportData, appointmentsList = []) =
     return;
   }
 
+  const periodAdmin = getAdminByPeriod(reportData.shift_date);
+  const resolvedAdminName = reportData.admin_name || periodAdmin;
+
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Klinik Benang Merah';
   workbook.created = new Date();
@@ -995,12 +1368,13 @@ export const exportAdminShiftExcel = async (reportData, appointmentsList = []) =
     { header: 'Status Pembayaran', key: 'status', width: 18 }
   ];
 
-  // Header Metadata Section (Baris 1-9)
+  // Header Metadata Section (Baris 1-11 -> tabel mulai baris 12)
   worksheet.spliceRows(1, 0,
     ['LAPORAN SHIFT & PRESENSI OPERASIONAL ADMIN'],
     ['KLINIK PSIKOLOGI & LAYANAN TERPADU BENANG MERAH'],
     [''],
-    ['Nama Petugas Admin:', reportData.admin_name || '-'],
+    ['Nama Petugas Admin:', resolvedAdminName],
+    ['PJ Admin Periode:', periodAdmin],
     ['Peran / Posisi:', (reportData.admin_role || 'admin').toUpperCase()],
     ['Tanggal Shift:', formatDate(reportData.shift_date)],
     ['Jenis / Label Shift:', reportData.shift_label || '-'],
@@ -1020,20 +1394,20 @@ export const exportAdminShiftExcel = async (reportData, appointmentsList = []) =
   titleCell2.font = { name: 'Segoe UI', size: 10, bold: true, color: { argb: 'FF54121B' } };
   titleCell2.alignment = { vertical: 'middle', horizontal: 'center' };
 
-  // Styling baris metadata (Baris 4-9)
-  for (let r = 4; r <= 9; r++) {
+  // Styling baris metadata (Baris 4-10)
+  for (let r = 4; r <= 10; r++) {
     const lbl = worksheet.getCell(`A${r}`);
     lbl.font = { name: 'Segoe UI', size: 10, bold: true, color: { argb: 'FF2C1810' } };
     const val = worksheet.getCell(`B${r}`);
     val.font = { name: 'Segoe UI', size: 10, color: { argb: 'FF1E293B' } };
-    if (r === 9) {
+    if (r === 10) {
       worksheet.mergeCells(`B${r}:G${r}`);
       val.alignment = { wrapText: true, vertical: 'top' };
     }
   }
 
-  // Row 11 adalah Header Tabel Pasien
-  const tableHeaderRow = worksheet.getRow(11);
+  // Row 12 adalah Header Tabel Pasien
+  const tableHeaderRow = worksheet.getRow(12);
   tableHeaderRow.values = ['No', 'Nama Pasien', 'Layanan / Kategori', 'Nakes PJ', 'Total Bayar (Rp)', 'Metode Pembayaran', 'Status Pembayaran'];
   formatHeaderRow(tableHeaderRow);
 
@@ -1066,7 +1440,7 @@ export const exportAdminShiftExcel = async (reportData, appointmentsList = []) =
       countPendingShift++;
     }
 
-    const meta = matched ? parseAppointmentNotes(matched.notes) : {};
+    const meta = matched ? parseAppointmentNotes(matched.notes, matched.booking_date || reportData.shift_date) : {};
     const paymentMethod = meta.paymentMethod || '-';
     const statusText = matched ? (isLunas ? 'LUNAS' : 'PENDING') : '-';
     const nakesPj = matched ? (matched.doctor_name || matched.assigned_terapis || '-') : '-';
@@ -1168,7 +1542,20 @@ export const exportAdminShiftExcel = async (reportData, appointmentsList = []) =
     cell.font = { name: 'Segoe UI', size: 10, bold: true, color: { argb: 'FF701A24' } };
   });
 
-  const cleanAdmin = (reportData.admin_name || 'Admin').replace(/[^a-zA-Z0-9]/g, '_');
+  // Blok Tanda Tangan Shift Admin
+  addReportSignatureBlock(worksheet, {
+    periodDisplay: formatDate(reportData.shift_date),
+    adminInfo: {
+      adminName: resolvedAdminName,
+      signerDisplay: resolvedAdminName.toLowerCase().includes('fauzan')
+        ? 'Fauzan Hamdani (Fauzan)'
+        : resolvedAdminName,
+      periodDisplay: formatDate(reportData.shift_date)
+    },
+    totalCols: 7
+  });
+
+  const cleanAdmin = resolvedAdminName.replace(/[^a-zA-Z0-9]/g, '_');
   const dateStr = reportData.shift_date || new Date().toISOString().slice(0, 10);
   await saveExcelJsWorkbook(workbook, `Laporan_Shift_${cleanAdmin}_${dateStr}.xlsx`);
 };
@@ -1182,6 +1569,8 @@ export const exportAllAdminShiftsExcel = async (reportsList) => {
     alert('Belum ada data laporan shift untuk diunduh.');
     return;
   }
+
+  const adminInfo = resolveReportAdmin(reportsList);
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Klinik Benang Merah';
@@ -1204,7 +1593,17 @@ export const exportAllAdminShiftsExcel = async (reportsList) => {
     { header: 'Ringkasan Operasional / Catatan', key: 'summary', width: 45 }
   ];
 
-  formatHeaderRow(worksheet.getRow(1));
+  const headerRowIdx = addReportMetadataHeader(worksheet, {
+    title: 'REKAPITULASI RIWAYAT LAPORAN SHIFT & PRESENSI ADMIN',
+    metaPairs: [
+      ['Periode Laporan:', adminInfo.periodDisplay],
+      ['Penanggung Jawab Admin:', adminInfo.adminName],
+      ['Tanggal Ekspor:', formatDate(new Date().toISOString().slice(0, 10))]
+    ],
+    totalCols: 12
+  });
+
+  formatHeaderRow(worksheet.getRow(headerRowIdx));
 
   reportsList.forEach((r, idx) => {
     const patientsStr = Array.isArray(r.patients_handled) ? r.patients_handled.join(', ') : '-';
@@ -1219,7 +1618,7 @@ export const exportAllAdminShiftsExcel = async (reportsList) => {
     const row = worksheet.addRow({
       no: idx + 1,
       shift_date: r.shift_date || '-',
-      admin_name: r.admin_name || '-',
+      admin_name: r.admin_name || getAdminByPeriod(r.shift_date),
       admin_role: r.admin_role || 'admin',
       shift_label: r.shift_label || '-',
       check_in: r.check_in_time ? `${r.check_in_time} WIB` : '-',
@@ -1244,6 +1643,12 @@ export const exportAllAdminShiftsExcel = async (reportsList) => {
         cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
       }
     });
+  });
+
+  addReportSignatureBlock(worksheet, {
+    periodDisplay: adminInfo.periodDisplay,
+    adminInfo,
+    totalCols: 12
   });
 
   const dateStr = new Date().toISOString().slice(0, 10);

@@ -1,8 +1,8 @@
 # Product Requirements Document (PRD)
 ## Klinik Psikologi & Layanan Terpadu Benang Merah
 
-**Versi:** 2.9.0  
-**Tanggal:** November 2026  
+**Versi:** 2.10.0  
+**Tanggal:** Desember 2026  
 **Status:** Implemented & Verified (Production Ready)  
 **Teknologi:** React 19, Vite, Tailwind CSS v4, Supabase (PostgreSQL & RLS), ExcelJS, SheetJS (`xlsx`), docx, PWA Workbox  
 
@@ -18,7 +18,7 @@ Website dan portal internal **Klinik Psikologi Benang Merah** dirancang untuk me
 
 ## 2. Struktur Hak Akses & Matriks Kewenangan (Role & Permissions)
 
-| Fitur / Modul | Master IT (Default/Non-Simulasi) | Master IT (Simulasi POV Nakes) | Admin (Fauzan/Admin Lain) | Psikolog (Aska/Sofia) | Terapis (Shima/Silvi/Difa/Eka/Casmi) |
+| Fitur / Modul | Master IT (Default/Non-Simulasi) | Master IT (Simulasi POV Nakes) | Admin (Suparnoto/Admin Lain) | Psikolog (Aska/Sofia) | Terapis (Shima/Silvi/Difa/Eka/Casmi) |
 |---|:---:|:---:|:---:|:---:|:---:|
 | **Pendaftaran Pasien Baru** | ✅ Akses Penuh | Mengikuti Role Simulasi | ✅ Akses Penuh | ❌ | ❌ (Hanya input sesi lanjutan) |
 | **POV Tampilan Pasien** | ✅ Unrestricted (Semua Pasien) | 🔒 **Strict Simulated POV** (100% Persis Nakes) | ✅ Unrestricted (Semua Pasien) | 🔒 **Strict POV** (Hanya Pasien Sendiri) | 🔒 **Strict POV** (Hanya Pasien Ditugaskan) |
@@ -51,7 +51,7 @@ Website dan portal internal **Klinik Psikologi Benang Merah** dirancang untuk me
 
 ### B. Fitur Export Excel Laporan Shift Admin (Master Only)
 * **Kontrol Hak Akses Ketat (Master Exclusive):** Tombol download Excel pada modul Laporan Shift Admin / Handover (`AdminShiftReport.jsx` & `MasterShiftReview`) **hanya muncul dan dapat diakses oleh Role Master (Ridho)** saat tidak berada dalam simulasi POV nakes (`hasMasterAccess === true`).
-* **Proteksi Role Admin & Nakes:** Admin biasa (Fauzan) atau Nakes hanya dapat mengisi form check-in/out, ringkasan shift, dan melihat ringkasan di layar tanpa akses unduh file Excel laporan shift.
+* **Proteksi Role Admin & Nakes:** Admin biasa (Suparnoto) atau Nakes hanya dapat mengisi form check-in/out, ringkasan shift, dan melihat ringkasan di layar tanpa akses unduh file Excel laporan shift.
 * **Format Native Excel (.xlsx) murni via ExcelJS:**
   - Header & Metadata: Nama Petugas Admin, Peran, Tanggal Shift, Label Shift, Jam Check-in, Jam Check-out, dan Ringkasan Aktivitas Operasional.
   - Tabel Pasien Shift: Daftar nama pasien, kategori layanan, nakes penanggung jawab, total bayar (Currency Rupiah), metode pembayaran, serta kolom Status Pembayaran dengan conditional formatting (Background Hijau `#C6EFCE` untuk Lunas, Background Merah `#FFC7CE` untuk Pending).
@@ -70,8 +70,8 @@ Website dan portal internal **Klinik Psikologi Benang Merah** dirancang untuk me
   - Jika user memilih tanggal di luar bulan berjalan (misal: memilih 19 Oktober 2026), filter dan quick pills otomatis sinkron ke bulan yang dipilih.
   - Tombol *"Reset"* mengembalikan filter ke default Bulan Berjalan saat ini.
 
-### D. Fiksasi Login Admin (Fauzan Hamdani) & Strict Role Verification
-* **Autentikasi Ketat:** Tab Admin pada Portal Tim Internal diverifikasi secara ketat. Hanya pengguna dengan role terverifikasi `'admin'` (Fauzan Hamdani) yang dapat masuk.
+### D. Fiksasi Login Admin & Strict Role Verification
+* **Autentikasi Ketat:** Tab Admin pada Portal Tim Internal diverifikasi secara ketat. Hanya pengguna dengan role terverifikasi `'admin'` (Suparnoto) yang dapat masuk.
 * **Isolasi Akun Terapis:** Akun Shima Adinda Salsabil dikunci murni sebagai `'terapis'`, mencegah konflik role.
 * **Penanganan Error Spesifik:** Jika kredensial salah, password tidak cocok, atau akun bukan admin mencoba masuk via tab Admin, sistem otomatis menolak login (`signOut`), memberikan notifikasi error yang spesifik, dan mengarahkan ke tab role yang tepat.
 * **Show/Hide Password (Ikon Mata):** Form login tim dilengkapi ikon mata (`EyeIcon` / `EyeOffIcon`) untuk mempermudah verifikasi sandi tim secara aman.
@@ -125,6 +125,13 @@ Website dan portal internal **Klinik Psikologi Benang Merah** dirancang untuk me
   - **Bayar di Awal (Sesi 1):** Sesi 1 ditagihkan penuh (Rp 500.000 untuk Pra-Literasi / Rp 600.000 untuk Bimbel SD), sedangkan Sesi 2 s/d 8 mencatat biaya Rp 0 dengan keterangan lunas di awal.
   - **Bayar di Akhir (Sesi 8):** Sesi 1 s/d 7 mencatat biaya per-sesi Rp 0, dan tagihan akumulasi penuh 1 blok (Rp 500.000 / Rp 600.000) baru otomatis ditagihkan pada Sesi 8.
 * Keterangan skema penagihan tercatat rapi pada database, kartu pasien, serta nota bukti pembayaran.
+
+### K. Aturan Penanggung Jawab Admin Berdasarkan Periode Waktu
+* **Periode Historis (Oktober & November 2026 / `< 2026-12-01`):** Penanggung jawab Admin tercatat dan tetap dipertahankan sebagai **Fauzan** (Fauzan Hamdani). Data transaksi, nota, dan laporan shift pada kedua bulan tersebut **tidak boleh ditimpa**.
+* **Periode Aktif (Mulai 1 Desember 2026 & seterusnya / `>= 2026-12-01`):** Penanggung jawab Admin utama adalah **Suparnoto**, dengan hak akses dan RLS Supabase yang setara dengan Admin sebelumnya.
+* **Helper Terpusat (`getActiveAdmin`, `getAdminByPeriod`, `resolveReportAdmin`):**
+  - Otomatis menentukan nama Admin PJ berdasarkan tanggal sesi, filter bulan/tahun di dashboard (`DateFilterPills`, `MonthlyRekapModal`, `PsychologistMonthlySummaryCard`), serta pada header dan blok tanda tangan seluruh ekspor laporan (`.xlsx`, `.docx`, nota/invoice cetak, WhatsApp).
+  - Form input baru otomatis menetapkan default `'Suparnoto'`, sementara opsi `'Fauzan'` tetap dipertahankan di dropdown untuk keperluan filter dan arsip historis.
 
 ---
 

@@ -6,7 +6,9 @@ import {
   filterByMonth,
   MONTH_OPTIONS,
   getAvailableYears,
-  formatRupiah
+  formatRupiah,
+  parseAppointmentNotes,
+  getActiveAdmin
 } from '../lib/helpers';
 import { LIST_PSIKOLOG } from '../lib/constants';
 import {
@@ -86,10 +88,11 @@ export default function MonthlyRekapModal({
     };
 
     monthlyData.forEach(p => {
+      const meta = parseAppointmentNotes(p.notes, p.booking_date);
       const nominal = Number(p.total_price || p.price || 0);
       totalRevenue += nominal;
 
-      const method = (p.payment_method || '').toLowerCase();
+      const method = (meta.paymentMethod || p.payment_method || '').toLowerCase();
       if (method.includes('qris')) paymentBreakdown.qris += 1;
       else if (method.includes('transfer') || method.includes('bca')) paymentBreakdown.bca += 1;
       else if (method.includes('cash') || method.includes('tunai')) paymentBreakdown.cash += 1;
@@ -101,7 +104,11 @@ export default function MonthlyRekapModal({
 
   // Month label
   const monthName = MONTH_OPTIONS.find(m => m.value === Number(selectedMonth))?.label || `Bulan ${selectedMonth}`;
-  const periodLabel = `${monthName} ${selectedYear}`;
+  const periodLabel = selectedMonth === 0 ? `Semua Bulan ${selectedYear}` : `${monthName} ${selectedYear}`;
+  const periodAdminLabel =
+    Number(selectedMonth) === 0
+      ? (selectedYear === 2026 ? 'Fauzan (Okt–Nov) & Suparnoto (Des+)' : getActiveAdmin(12, selectedYear))
+      : getActiveAdmin(selectedMonth, selectedYear);
 
   // Download capability check (Master always can, Psychologist depends on allowDownloadNakes)
   const canDownload = hasMasterAccess || allowDownloadNakes;
@@ -118,14 +125,15 @@ export default function MonthlyRekapModal({
       return;
     }
 
+    const periodMeta = { month: Number(selectedMonth), year: Number(selectedYear) };
     if (hasMasterAccess) {
-      exportFinancialExcel(monthlyData, periodLabel);
+      exportFinancialExcel(monthlyData, periodLabel, periodMeta);
     } else if (hasPsychologistAccess) {
-      exportPsychologistExcel(monthlyData, activeName || userName, periodLabel);
+      exportPsychologistExcel(monthlyData, activeName || userName, periodLabel, periodMeta);
     } else if (hasTherapistAccess) {
-      exportTherapistExcel(monthlyData, activeName || userName, periodLabel);
+      exportTherapistExcel(monthlyData, activeName || userName, periodLabel, periodMeta);
     } else {
-      exportFinancialExcel(monthlyData, periodLabel);
+      exportFinancialExcel(monthlyData, periodLabel, periodMeta);
     }
   };
 
@@ -248,17 +256,23 @@ export default function MonthlyRekapModal({
           </div>
 
           <div className="bg-[#FAF8F5] border border-stone-200 rounded-xl p-3.5">
-            <span className="text-[10px] font-semibold text-slate-500 block uppercase tracking-wider">Metode Non-Tunai</span>
-            <div className="text-sm font-semibold text-slate-800 mt-1">
+            <span className="text-[10px] font-semibold text-slate-500 block uppercase tracking-wider">Metode Transaksi</span>
+            <div className="text-xs font-semibold text-slate-800 mt-1 leading-relaxed">
               {stats.paymentBreakdown.qris} QRIS / {stats.paymentBreakdown.bca} BCA
             </div>
+            <span className="text-[10px] text-slate-500">
+              {stats.paymentBreakdown.cash} Tunai / {stats.paymentBreakdown.other} Lain
+            </span>
           </div>
 
           <div className="bg-[#FAF8F5] border border-stone-200 rounded-xl p-3.5">
-            <span className="text-[10px] font-semibold text-slate-500 block uppercase tracking-wider">Tunai & Lainnya</span>
-            <div className="text-sm font-semibold text-slate-800 mt-1">
-              {stats.paymentBreakdown.cash} Tunai / {stats.paymentBreakdown.other} Lain
+            <span className="text-[10px] font-semibold text-slate-500 block uppercase tracking-wider">PJ Admin Periode</span>
+            <div className="text-sm font-bold text-[#701A24] mt-1 leading-snug">
+              {periodAdminLabel}
             </div>
+            <span className="text-[10px] text-slate-500">
+              Otomatis sesuai periode {periodLabel}
+            </span>
           </div>
         </div>
 
@@ -291,13 +305,16 @@ export default function MonthlyRekapModal({
                     <th className="px-4 py-3.5">Layanan</th>
                     <th className="px-4 py-3.5">Dokter / Nakes</th>
                     <th className="px-4 py-3.5">Terapis</th>
+                    <th className="px-4 py-3.5">Handle By Admin</th>
                     <th className="px-4 py-3.5">Nominal / Fee</th>
                     <th className="px-4 py-3.5">Metode Bayar</th>
                     <th className="px-4 py-3.5">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-100">
-                  {monthlyData.map((p, idx) => (
+                  {monthlyData.map((p, idx) => {
+                    const rowMeta = parseAppointmentNotes(p.notes, p.booking_date);
+                    return (
                     <tr key={p.id || idx} className="hover:bg-[#FAF6F2] transition-colors border-b border-stone-100 text-sm text-slate-700">
                       <td className="px-4 py-3.5 text-slate-400 text-xs">{idx + 1}</td>
                       <td className="px-4 py-3.5 font-medium text-slate-700 text-xs">{p.date || p.booking_date || '-'}</td>
@@ -305,12 +322,13 @@ export default function MonthlyRekapModal({
                       <td className="px-4 py-3.5 text-slate-600 text-xs">{p.service_type || '-'}</td>
                       <td className="px-4 py-3.5 text-slate-600 text-xs">{p.doctor_name || '-'}</td>
                       <td className="px-4 py-3.5 text-slate-600 text-xs">{p.assigned_terapis || '-'}</td>
+                      <td className="px-4 py-3.5 text-slate-700 font-semibold text-xs">{rowMeta.handleBy}</td>
                       <td className="px-4 py-3.5 font-semibold text-[#701A24] text-xs">
                         {formatRupiah(p.total_price || p.price || 0)}
                       </td>
                       <td className="px-4 py-3.5 text-xs">
                         <span className="bg-[#F5EBE6] text-[#701A24] border border-[#E8D5CE] rounded-full px-2.5 py-0.5 text-[11px] font-medium">
-                          {p.payment_method || '-'}
+                          {rowMeta.paymentMethod || p.payment_method || '-'}
                         </span>
                       </td>
                       <td className="px-4 py-3.5 text-xs">
@@ -325,7 +343,8 @@ export default function MonthlyRekapModal({
                         </span>
                       </td>
                     </tr>
-                  ))}
+                  );
+                  })}
                 </tbody>
               </table>
             )}

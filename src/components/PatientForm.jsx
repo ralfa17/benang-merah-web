@@ -9,7 +9,7 @@ import {
   ClockIcon
 } from './icons';
 import { ADMIN_HANDLERS, PAYMENT_METHODS, LIST_PSIKOLOG, SERVICE_PRICES, THERAPIST_INCENTIVE_SERVICES, PSYCHOLOGICAL_REPORT_FEE } from '../lib/constants';
-import { formatRupiah } from '../lib/helpers';
+import { formatRupiah, getAdminByPeriod } from '../lib/helpers';
 
 export default function PatientForm({
   formData,
@@ -68,6 +68,20 @@ export default function PatientForm({
   };
 
   const handleChange = (field, value) => {
+    if (field === 'bookingDate') {
+      setFormData((prev) => {
+        const prevDefault = getAdminByPeriod(prev.bookingDate);
+        const nextDefault = getAdminByPeriod(value);
+        const shouldAutoSwitch = !prev.handleBy || prev.handleBy === prevDefault;
+        return {
+          ...prev,
+          bookingDate: value,
+          handleBy: shouldAutoSwitch ? nextDefault : prev.handleBy
+        };
+      });
+      return;
+    }
+
     if (field === 'visitNumber') {
       const vNum = Number(value) || 1;
       const currentService = registrationType === 'terapis_direct' ? directTherapyMethod : serviceTypeInput;
@@ -198,10 +212,17 @@ export default function PatientForm({
               >
                 {ADMIN_HANDLERS.map((handler, idx) => (
                   <option key={idx} value={handler}>
-                    {handler}
+                    {handler === 'Suparnoto'
+                      ? 'Suparnoto (Aktif Des 2026+)'
+                      : handler === 'Fauzan'
+                      ? 'Fauzan (Arsip Okt–Nov 2026)'
+                      : handler}
                   </option>
                 ))}
               </select>
+              <p className="text-[10px] text-slate-500 mt-1">
+                PJ Admin Sesi: <strong className="text-[#701A24]">{getAdminByPeriod(bookingDate)}</strong>
+              </p>
             </div>
 
             {/* Metode Pembayaran */}

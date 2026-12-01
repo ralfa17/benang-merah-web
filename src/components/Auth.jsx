@@ -23,10 +23,16 @@ const MASTER_USER = {
 
 const ADMIN_USERS = [
   {
-    name: 'Fauzan Hamdani',
-    roleTitle: 'Admin Utama Klinik',
+    name: 'Suparnoto',
+    roleTitle: 'Admin Utama Klinik (Aktif mulai 1 Des 2026)',
     dbRole: 'admin',
-    email: 'fauzanham1234@gmail.com'
+    email: 'suparnoto33@gmail.com'
+  },
+  {
+    name: 'Fauzan Hamdani',
+    roleTitle: 'Admin Klinik (Arsip Periode Okt – Nov 2026)',
+    dbRole: 'admin',
+    email: 'fauzanhamdani@gmail.com'
   }
 ];
 
@@ -196,7 +202,7 @@ export default function Auth({ onLoginSuccess }) {
           await supabase.auth.signOut();
           const targetTab = resolvedRole === 'terapis' ? 'Terapis' : resolvedRole === 'psikolog' ? 'Psikolog' : resolvedRole === 'master' ? 'Master IT' : 'yang sesuai';
           setMessage({
-            text: `Akses Ditolak: Akun (${userEmail}) terdaftar sebagai ${resolvedRole.toUpperCase()}. Tab Admin hanya diperuntukkan bagi Admin Klinik (Fauzan Hamdani). Silakan beralih ke tab ${targetTab}.`,
+            text: `Akses Ditolak: Akun (${userEmail}) terdaftar sebagai ${resolvedRole.toUpperCase()}. Tab Admin hanya diperuntukkan bagi Admin Klinik (Suparnoto / Admin Terdaftar). Silakan beralih ke tab ${targetTab}.`,
             type: 'error'
           });
           return;
@@ -541,7 +547,7 @@ export default function Auth({ onLoginSuccess }) {
       )}
 
       {/* ======================================================== */}
-      {/* 2. ROLE ADMIN (FAUZAN / RIDHO / SHIMA + REGISTRASI MANDIRI) */}
+      {/* 2. ROLE ADMIN (SUPARNOTO) */}
       {/* ======================================================== */}
       {activeRoleTab === 'admin' && (
         <div className="space-y-3.5 animate-fade-up">

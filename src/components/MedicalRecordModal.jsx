@@ -10,7 +10,7 @@ import {
   DownloadIcon
 } from './icons';
 import { OVERTIME_PASANGAN, OVERTIME_ASESMEN } from '../lib/constants';
-import { parseAppointmentNotes, formatDate } from '../lib/helpers';
+import { parseAppointmentNotes, formatDate, getAdminByPeriod } from '../lib/helpers';
 import { exportPsychologistReportDocx } from '../lib/docxExport';
 
 export default function MedicalRecordModal({
@@ -39,7 +39,7 @@ export default function MedicalRecordModal({
   // Pre-load data saat modal dibuka
   useEffect(() => {
     if (appointment) {
-      const parsed = parseAppointmentNotes(appointment.notes);
+      const parsed = parseAppointmentNotes(appointment.notes, appointment.booking_date);
 
       // Isi dari data tersimpan jika sudah ada
       if (parsed.anamnesa) setAnamnesaNotes(parsed.anamnesa);
@@ -68,7 +68,7 @@ export default function MedicalRecordModal({
 
   // Fungsi Salin dari Sesi Sebelumnya
   const handleCopyFromPrevious = (prevSession) => {
-    const prevMeta = parseAppointmentNotes(prevSession.notes);
+    const prevMeta = parseAppointmentNotes(prevSession.notes, prevSession.booking_date);
     if (prevMeta.diagnosis && !diagnosis) {
       setDiagnosis(prevMeta.diagnosis);
     }
@@ -124,6 +124,10 @@ export default function MedicalRecordModal({
     const printWindow = window.open('', '_blank');
     if (!printWindow) return;
 
+    const parsedApptMeta = parseAppointmentNotes(appointment.notes, appointment.booking_date);
+    const periodAdmin = getAdminByPeriod(appointment.booking_date);
+    const adminDisplay = parsedApptMeta.handleBy || periodAdmin;
+
     printWindow.document.write(`
       <!DOCTYPE html>
       <html>
@@ -140,7 +144,7 @@ export default function MedicalRecordModal({
           .meta-table { width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 12px; }
           .meta-table td { padding: 4px 8px; }
           .meta-label { font-weight: bold; color: #4b5563; width: 180px; }
-          .footer { margin-top: 40px; display: flex; justify-content: flex-end; }
+          .footer { margin-top: 40px; display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; }
           .signature-box { text-align: center; width: 220px; font-size: 12px; }
           .signature-space { height: 70px; }
         </style>
@@ -175,6 +179,10 @@ export default function MedicalRecordModal({
             <td class="meta-label">Durasi Sesi:</td>
             <td>${durationLabel}</td>
           </tr>
+          <tr>
+            <td class="meta-label">Administrasi Klinik:</td>
+            <td colspan="3">${adminDisplay} (PJ Periode: ${periodAdmin})</td>
+          </tr>
         </table>
 
         <div class="section">
@@ -207,6 +215,12 @@ export default function MedicalRecordModal({
         ` : ''}
 
         <div class="footer">
+          <div class="signature-box">
+            <p>Administrasi Klinik,</p>
+            <div class="signature-space"></div>
+            <p><strong>${periodAdmin}</strong></p>
+            <p style="font-size:10px; color:#6b7280;">Periode ${formatDate(appointment.booking_date)}</p>
+          </div>
           <div class="signature-box">
             <p>Psikolog Penanggung Jawab,</p>
             <div class="signature-space"></div>
@@ -305,7 +319,7 @@ export default function MedicalRecordModal({
             {showHistory && (
               <div className="mt-3 space-y-2.5 max-h-48 overflow-y-auto pr-1">
                 {previousSessions.map((prev, pIdx) => {
-                  const pMeta = parseAppointmentNotes(prev.notes);
+                  const pMeta = parseAppointmentNotes(prev.notes, prev.booking_date);
                   return (
                     <div
                       key={pIdx}

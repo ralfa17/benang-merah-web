@@ -1,7 +1,7 @@
 -- ============================================================
--- BENANG MERAH - SUPABASE RLS & ROLE ASSIGNMENT SCRIPT
+-- BENANG MERAH - SUPABASE RLS, ROLE ASSIGNMENT & PERIODE ADMIN
 -- Jalankan query ini di Supabase SQL Editor untuk mengatur
--- hak akses (Row Level Security) & kepastian role anggota tim.
+-- hak akses (Row Level Security), role tim, serta aturan periode Admin.
 -- ============================================================
 
 -- ------------------------------------------------------------
@@ -14,10 +14,12 @@ set role = 'terapis'
 where lower(coalesce(full_name, '')) like '%shima%'
    or lower(coalesce(full_name, '')) like '%salsabil%';
 
--- B. Pastikan role Fauzan Hamdani tetap 'admin'
+-- B. Pastikan role Fauzan Hamdani (Admin Periode Okt-Nov 2026) & Suparnoto (Admin Aktif mulai 1 Des 2026) berstatus 'admin'
+-- Keduanya memiliki hak akses RLS admin yang setara.
 update public.profiles
 set role = 'admin'
-where lower(coalesce(full_name, '')) like '%fauzan%'
+where lower(coalesce(full_name, '')) like '%suparnoto%'
+   or lower(coalesce(full_name, '')) like '%fauzan%'
    or lower(coalesce(full_name, '')) like '%hamdani%';
 
 -- C. Pastikan role Ridho Al Fattaah tetap 'master'
@@ -27,7 +29,29 @@ where lower(coalesce(full_name, '')) like '%ridho%'
    or lower(coalesce(full_name, '')) like '%fattaah%';
 
 -- ------------------------------------------------------------
--- 2) AKTIFKAN ROW LEVEL SECURITY (RLS) PADA TABEL UTAMA
+-- 2) HELPER SQL PERIODE ADMIN & PROTEKSI DATA HISTORIS
+-- Aturan Bisnis:
+-- - Oktober 2026 & November 2026 (< '2026-12-01'): Fauzan
+-- - Desember 2026 & seterusnya (>= '2026-12-01'): Suparnoto
+-- CATATAN PENTING: JANGAN jalankan UPDATE/OVERWRITE pada data
+-- historis bulan Oktober & November 2026 (< '2026-12-01').
+-- ------------------------------------------------------------
+create or replace function public.get_admin_by_period(target_date date)
+returns text
+language sql
+immutable
+as $$
+  select case
+    when target_date < date '2026-12-01' then 'Fauzan'
+    else 'Suparnoto'
+  end;
+$$;
+
+-- Contoh verifikasi non-destruktif (tidak menimpa data historis Okt-Nov 2026):
+-- select id, booking_date, public.get_admin_by_period(booking_date) as pj_admin_periode from public.appointments;
+
+-- ------------------------------------------------------------
+-- 3) AKTIFKAN ROW LEVEL SECURITY (RLS) PADA TABEL UTAMA
 -- ------------------------------------------------------------
 alter table public.profiles enable row level security;
 alter table public.appointments enable row level security;
@@ -40,7 +64,16 @@ for select
 to authenticated
 using (true);
 
--- Policy Appointments: Seluruh anggota tim internal resmi dapat mengakses data appointments
+-- Policy Profiles: Pengguna dapat melakukan upsert/update profil miliknya saat sinkronisasi login
+drop policy if exists "profiles_upsert_own" on public.profiles;
+create policy "profiles_upsert_own"
+on public.profiles
+for all
+to authenticated
+using (id = auth.uid())
+with check (id = auth.uid());
+
+-- Policy Appointments: Seluruh anggota tim internal resmi (termasuk Suparnoto & Fauzan sebagai admin) dapat mengakses data appointments
 drop policy if exists "appointments_team_all" on public.appointments;
 create policy "appointments_team_all"
 on public.appointments
@@ -64,7 +97,7 @@ with check (
 );
 
 -- ------------------------------------------------------------
--- 3) TABEL LAPORAN SHIFT ADMIN (ADMIN SHIFT HANDOVER & ATTENDANCE)
+-- 4) TABEL LAPORAN SHIFT ADMIN (ADMIN SHIFT HANDOVER & ATTENDANCE)
 -- ------------------------------------------------------------
 create table if not exists public.admin_shift_reports (
   id uuid default gen_random_uuid() primary key,
@@ -99,7 +132,7 @@ using (
   )
 );
 
--- Policy Insert & Update: Khusus Role Admin & Master yang dapat mengisi dan memperbarui laporan shift
+-- Policy Insert & Update: Khusus Role Admin (Suparnoto / Fauzan) & Master yang dapat mengisi dan memperbarui laporan shift
 drop policy if exists "shift_reports_modify_admin" on public.admin_shift_reports;
 create policy "shift_reports_modify_admin"
 on public.admin_shift_reports

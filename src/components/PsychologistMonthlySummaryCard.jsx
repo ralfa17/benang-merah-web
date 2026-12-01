@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { LIST_PSIKOLOG } from '../lib/constants';
-import { MONTH_OPTIONS, getAvailableYears, filterByMonth, formatRupiah } from '../lib/helpers';
+import { MONTH_OPTIONS, getAvailableYears, filterByMonth, formatRupiah, getActiveAdmin } from '../lib/helpers';
 import { BarChartIcon, UserIcon, StethoscopeIcon, DownloadIcon } from './icons';
 
 export default function PsychologistMonthlySummaryCard({
@@ -63,6 +63,10 @@ export default function PsychologistMonthlySummaryCard({
 
   const monthLabel =
     MONTH_OPTIONS.find((m) => m.value === Number(selectedMonth))?.label || `Bulan ${selectedMonth}`;
+  const periodAdminLabel =
+    Number(selectedMonth) === 0
+      ? (selectedYear === 2026 ? 'Fauzan (Okt–Nov) & Suparnoto (Des+)' : getActiveAdmin(12, selectedYear))
+      : getActiveAdmin(selectedMonth, selectedYear);
 
   return (
     <div className="bg-white rounded-3xl border border-[#EADFD5] shadow-sm p-5 sm:p-6 mb-6 animate-fade-up">
@@ -134,6 +138,9 @@ export default function PsychologistMonthlySummaryCard({
           <p className="text-sm font-bold text-[#2C1810] mt-1">
             {monthLabel} {selectedYear}
           </p>
+          <span className="text-[10px] text-[#701A24] font-semibold block mt-0.5">
+            PJ Admin: {periodAdminLabel}
+          </span>
         </div>
 
         <div className="p-4 rounded-2xl bg-[#FAF8F5] border border-[#EADFD5]">

@@ -7,7 +7,7 @@ import {
   CheckIcon
 } from './icons';
 import { ADMIN_HANDLERS, PAYMENT_METHODS, LIST_PSIKOLOG, SERVICE_PRICES, MASTER_VOUCHERS } from '../lib/constants';
-import { parseAppointmentNotes, formatRupiah, buildAppointmentNotes } from '../lib/helpers';
+import { parseAppointmentNotes, formatRupiah, buildAppointmentNotes, getAdminByPeriod } from '../lib/helpers';
 
 export default function EditAppointmentModal({
   appointment,
@@ -21,7 +21,7 @@ export default function EditAppointmentModal({
   const [visitNumber, setVisitNumber] = useState(1);
   const [bookingDate, setBookingDate] = useState('');
   const [bookingTime, setBookingTime] = useState('');
-  const [handleBy, setHandleBy] = useState(ADMIN_HANDLERS[0]);
+  const [handleBy, setHandleBy] = useState(() => getAdminByPeriod(new Date()));
   const [paymentMethod, setPaymentMethod] = useState(PAYMENT_METHODS[0]);
   const [serviceType, setServiceType] = useState('');
   const [customPrice, setCustomPrice] = useState(0);
@@ -47,7 +47,7 @@ export default function EditAppointmentModal({
       setTherapist(appointment.assigned_terapis || '');
       setServiceType(appointment.service_type || appointment.category || '');
 
-      const meta = parseAppointmentNotes(appointment.notes);
+      const meta = parseAppointmentNotes(appointment.notes, appointment.booking_date);
       setHandleBy(meta.handleBy);
       setPaymentMethod(meta.paymentMethod);
       setOvertimeMinutes(meta.overtimeMinutes || 0);
@@ -103,7 +103,7 @@ export default function EditAppointmentModal({
       const finalServicePrice = Math.max(0, baseServicePrice - discountApplied);
       const newTotalPrice = finalServicePrice + parsedAdminFee + overtimeFeeNum;
 
-      const meta = parseAppointmentNotes(appointment.notes);
+      const meta = parseAppointmentNotes(appointment.notes, appointment.booking_date);
 
       const newNotes = buildAppointmentNotes({
         patientName,
@@ -183,7 +183,13 @@ export default function EditAppointmentModal({
                 className="w-full p-2 border border-slate-300 rounded-lg outline-none font-bold text-gray-800 bg-white"
               >
                 {ADMIN_HANDLERS.map((h, idx) => (
-                  <option key={idx} value={h}>{h}</option>
+                  <option key={idx} value={h}>
+                    {h === 'Suparnoto'
+                      ? 'Suparnoto (Aktif Des 2026+)'
+                      : h === 'Fauzan'
+                      ? 'Fauzan (Arsip Okt–Nov 2026)'
+                      : h}
+                  </option>
                 ))}
               </select>
             </div>

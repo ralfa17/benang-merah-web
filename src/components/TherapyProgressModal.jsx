@@ -29,7 +29,7 @@ export default function TherapyProgressModal({
 
   useEffect(() => {
     if (appointment) {
-      const parsed = parseAppointmentNotes(appointment.notes);
+      const parsed = parseAppointmentNotes(appointment.notes, appointment.booking_date);
       if (parsed.therapyProgress) {
         setTherapyProgress(parsed.therapyProgress);
       }
@@ -142,7 +142,7 @@ export default function TherapyProgressModal({
             {showHistory && (
               <div className="mt-2.5 space-y-2 max-h-40 overflow-y-auto pr-1">
                 {previousSessions.map((prev, pIdx) => {
-                  const pMeta = parseAppointmentNotes(prev.notes);
+                  const pMeta = parseAppointmentNotes(prev.notes, prev.booking_date);
                   return (
                     <div
                       key={pIdx}

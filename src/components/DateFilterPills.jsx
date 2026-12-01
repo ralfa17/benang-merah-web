@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { CalendarIcon, FilterIcon, CloseIcon, SearchIcon } from './icons';
-import { formatDateWithDay, MONTH_OPTIONS } from '../lib/helpers';
+import { formatDateWithDay, MONTH_OPTIONS, resolveReportAdmin } from '../lib/helpers';
 
 export default function DateFilterPills({
   availableDates = [],
@@ -36,6 +36,21 @@ export default function DateFilterPills({
       ? 'Semua Bulan'
       : MONTH_OPTIONS.find((m) => m.value === selectedMonth)?.label || 'Bulan';
 
+  const periodAdminInfo = resolveReportAdmin([], {
+    date: selectedDate,
+    startDate,
+    endDate,
+    month: selectedMonth,
+    year: selectedYear,
+    monthLabel: selectedMonth === 0 ? 'Semua Bulan' : `${activeMonthLabel} ${selectedYear}`
+  });
+
+  // Untuk opsi "Semua Bulan" (tanpa date/range), tampilkan keterangan gabungan periode historis & aktif
+  const periodAdminLabel =
+    !selectedDate && !startDate && !endDate && selectedMonth === 0
+      ? 'Fauzan (Okt–Nov 2026) & Suparnoto (Des 2026+)'
+      : periodAdminInfo.adminName;
+
   const handleReset = () => {
     if (onResetAllDateFilters) {
       onResetAllDateFilters();
@@ -66,6 +81,9 @@ export default function DateFilterPills({
                   Default Bulan Berjalan
                 </span>
               )}
+              <span className="text-[10px] bg-[#F5EBE6] text-[#701A24] border border-[#E8D5CE] px-2.5 py-0.2 rounded-full font-semibold">
+                PJ Admin: {periodAdminLabel}
+              </span>
             </div>
             <p className="text-[10px] text-gray-500">
               Menampilkan sesi {activeMonthLabel} {selectedMonth !== 0 ? selectedYear : ''} • Pilih tanggal atau rentang waktu

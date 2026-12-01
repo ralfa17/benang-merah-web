@@ -8,7 +8,7 @@ import {
   CheckIcon,
   DownloadIcon
 } from './icons';
-import { formatRupiah, formatDate, parseAppointmentNotes } from '../lib/helpers';
+import { formatRupiah, formatDate, parseAppointmentNotes, getAdminByPeriod } from '../lib/helpers';
 import { SERVICE_PRICES, THERAPIST_INCENTIVE_SERVICES } from '../lib/constants';
 
 export default function ReceiptModal({
@@ -21,7 +21,8 @@ export default function ReceiptModal({
   if (!appointment) return null;
 
   const isPaid = appointment.status === 'lunas' || receiptType === 'paid';
-  const meta = parseAppointmentNotes(appointment.notes);
+  const meta = parseAppointmentNotes(appointment.notes, appointment.booking_date);
+  const periodAdmin = getAdminByPeriod(appointment.booking_date);
 
   // Deteksi layanan paket per blok (8 sesi)
   const isBlockService = THERAPIST_INCENTIVE_SERVICES.some((svc) =>
@@ -148,6 +149,7 @@ export default function ReceiptModal({
       msg += `*Terapis PJ:* ${appointment.assigned_terapis}\n`;
     }
     msg += `*Handle By:* ${meta.handleBy}\n`;
+    msg += `*PJ Admin Periode:* ${periodAdmin}\n`;
     msg += `*Metode Bayar:* ${meta.paymentMethod}\n`;
     msg += `-------------------------------------------\n`;
     if (isZeroCostBlockSession && totalAmount === 0) {
@@ -243,6 +245,7 @@ export default function ReceiptModal({
               <p style="margin: 3px 0;"><span style="color:#6B7280;">Psikolog PJ:</span> ${appointment.doctor_name || '-'}</p>
               ${appointment.assigned_terapis ? `<p style="margin: 3px 0;"><span style="color:#6B7280;">Terapis PJ:</span> ${appointment.assigned_terapis}</p>` : ''}
               <p style="margin: 3px 0;"><span style="color:#6B7280;">Handle By:</span> ${meta.handleBy} | <span style="color:#6B7280;">Metode Bayar:</span> ${meta.paymentMethod}</p>
+              <p style="margin: 3px 0;"><span style="color:#6B7280;">PJ Admin Periode:</span> <strong>${periodAdmin}</strong></p>
             </div>
 
             ${!isPaid && meta.paymentMethod === 'QRIS' ? `
@@ -292,6 +295,9 @@ export default function ReceiptModal({
 
             <div class="text-center text-xs" style="color:#6B7280; font-style:italic;">
               ${!isPaid ? '* Silakan lakukan pembayaran sesuai nominal di atas ke kasir / QRIS resmi Benang Merah.' : '*** Pembayaran telah diterima. Terima kasih telah mempercayakan ruang pemulihan Anda bersama Benang Merah ***'}
+              <p style="margin: 6px 0 0; font-style: normal; font-size: 10px; color: #374151;">
+                Penanggung Jawab Admin (${formatDate(appointment.booking_date)}): <strong>${periodAdmin}</strong>
+              </p>
             </div>
           </div>
         </body>
@@ -439,7 +445,7 @@ export default function ReceiptModal({
             {appointment.assigned_terapis && (
               <p style={{ margin: 0 }}><span style={{ color: '#64748B' }}>Terapis:</span> {appointment.assigned_terapis}</p>
             )}
-            <p style={{ margin: 0 }}><span style={{ color: '#64748B' }}>Handle By:</span> {meta.handleBy} | <span style={{ color: '#64748B' }}>Metode:</span> {meta.paymentMethod}</p>
+            <p style={{ margin: 0 }}><span style={{ color: '#64748B' }}>Handle By:</span> {meta.handleBy} | <span style={{ color: '#64748B' }}>PJ Admin:</span> <strong style={{ color: '#1E293B' }}>{periodAdmin}</strong> | <span style={{ color: '#64748B' }}>Metode:</span> {meta.paymentMethod}</p>
           </div>
 
           {!isPaid && meta.paymentMethod === 'QRIS' && (
@@ -484,7 +490,7 @@ export default function ReceiptModal({
 
             {overtimeFee > 0 && (
               <div style={{ display: 'flex', justifyContent: 'space-between', color: '#92400E', fontWeight: 'bold' }}>
-                <span>Overtime / Kelebihan Sesi (${meta.overtimeMinutes || 0} Menit):</span>
+                <span>Overtime / Kelebihan Sesi ({meta.overtimeMinutes || 0} Menit):</span>
                 <span>+ {formatRupiah(overtimeFee)}</span>
               </div>
             )}
@@ -504,6 +510,9 @@ export default function ReceiptModal({
             {!isPaid
               ? `* Silakan lakukan pembayaran sesuai nominal di atas via ${meta.paymentMethod} / kasir resmi Benang Merah.`
               : '*** Pembayaran telah diterima. Terima kasih telah mempercayakan ruang pemulihan Anda bersama Benang Merah ***'}
+            <p style={{ margin: '6px 0 0', fontStyle: 'normal', fontSize: '9px', color: '#475569' }}>
+              Penanggung Jawab Admin ({formatDate(appointment.booking_date)}): <strong>{periodAdmin}</strong>
+            </p>
           </div>
         </div>
 

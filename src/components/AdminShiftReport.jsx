@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
-import { formatRupiah, formatDate, exportAdminShiftExcel, exportAllAdminShiftsExcel } from '../lib/helpers';
+import { formatRupiah, formatDate, exportAdminShiftExcel, exportAllAdminShiftsExcel, getAdminByPeriod } from '../lib/helpers';
 import { PAYMENT_METHODS } from '../lib/constants';
 import {
   ClipboardListIcon,
@@ -112,15 +112,36 @@ function MasterShiftReview({ onClose, appointmentsList = [] }) {
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Cari Nama Admin
+                Filter Nama Admin
               </label>
-              <input
-                type="text"
-                placeholder="Ketik nama admin..."
-                value={filterAdmin}
-                onChange={(e) => setFilterAdmin(e.target.value)}
-                className="px-3 py-1.5 bg-white border border-stone-300 text-slate-800 rounded-lg text-xs font-medium focus:ring-2 focus:ring-[#701A24] focus:border-[#701A24] outline-none w-48"
-              />
+              <div className="flex items-center gap-2 flex-wrap">
+                <select
+                  value={
+                    filterAdmin === 'Suparnoto' || filterAdmin === 'Fauzan' || filterAdmin === 'Ridho' || filterAdmin === ''
+                      ? filterAdmin
+                      : 'custom'
+                  }
+                  onChange={(e) => {
+                    if (e.target.value !== 'custom') setFilterAdmin(e.target.value);
+                  }}
+                  className="px-3 py-1.5 bg-white border border-stone-300 text-slate-800 rounded-lg text-xs font-semibold focus:ring-2 focus:ring-[#701A24] focus:border-[#701A24] outline-none cursor-pointer"
+                >
+                  <option value="">Semua Admin</option>
+                  <option value="Suparnoto">Suparnoto (Aktif Des 2026+)</option>
+                  <option value="Fauzan">Fauzan (Arsip Okt–Nov 2026)</option>
+                  <option value="Ridho">Ridho (Master IT)</option>
+                  {filterAdmin && !['Suparnoto', 'Fauzan', 'Ridho'].includes(filterAdmin) && (
+                    <option value="custom">Custom: {filterAdmin}</option>
+                  )}
+                </select>
+                <input
+                  type="text"
+                  placeholder="Atau ketik nama admin..."
+                  value={filterAdmin}
+                  onChange={(e) => setFilterAdmin(e.target.value)}
+                  className="px-3 py-1.5 bg-white border border-stone-300 text-slate-800 rounded-lg text-xs font-medium focus:ring-2 focus:ring-[#701A24] focus:border-[#701A24] outline-none w-44"
+                />
+              </div>
             </div>
             <div className="flex items-end">
               <button
@@ -415,7 +436,7 @@ export default function AdminShiftReport({
                 Laporan & Presensi Shift Admin
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Klinik Benang Merah • Petugas: {userName}
+                Klinik Benang Merah • Petugas: {userName} • PJ Admin Periode ({formatDate(shiftDate)}): <strong className="text-[#701A24]">{getAdminByPeriod(shiftDate)}</strong>
               </p>
             </div>
           </div>

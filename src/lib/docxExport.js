@@ -11,7 +11,7 @@ import {
   BorderStyle
 } from 'docx';
 import { saveAs } from 'file-saver';
-import { formatDate, parseAppointmentNotes } from './helpers';
+import { formatDate, parseAppointmentNotes, getAdminByPeriod } from './helpers';
 
 /**
  * Helper untuk membuat sel tabel dengan padding dan border halus
@@ -47,7 +47,12 @@ function createCell(text, { bold = false, width = 50, color = '1E293B', fill = n
  */
 export async function exportPsychologistReportDocx(appointment, allPatientSessions = []) {
   if (!appointment) return;
-  const meta = parseAppointmentNotes(appointment.notes);
+  const meta = parseAppointmentNotes(appointment.notes, appointment.booking_date);
+  const periodAdmin = getAdminByPeriod(appointment.booking_date);
+  const adminHandler = meta.handleBy || periodAdmin;
+  const adminLabel = adminHandler.toLowerCase() !== periodAdmin.toLowerCase()
+    ? `${adminHandler} (PJ Periode: ${periodAdmin})`
+    : adminHandler;
   const patientName = appointment.patient_name || 'Pasien';
   const visitNum = appointment.visit_number || 1;
   const psychologistName = appointment.doctor_name || 'Psikolog Klinis Penanggung Jawab';
@@ -184,6 +189,12 @@ export async function exportPsychologistReportDocx(appointment, allPatientSessio
                   }),
                 ]
               }),
+              new TableRow({
+                children: [
+                  createCell('Administrasi Klinik', { bold: true, width: 28, fill: 'FAF8F5' }),
+                  createCell(adminLabel, { width: 72 }),
+                ]
+              }),
             ]
           }),
 
@@ -295,7 +306,7 @@ export async function exportPsychologistReportDocx(appointment, allPatientSessio
                   ]
                 }),
                 ...previousSessions.map((prev, pIdx) => {
-                  const pMeta = parseAppointmentNotes(prev.notes);
+                  const pMeta = parseAppointmentNotes(prev.notes, prev.booking_date);
                   return new Paragraph({
                     spacing: { after: 80 },
                     children: [
@@ -357,6 +368,18 @@ export async function exportPsychologistReportDocx(appointment, allPatientSessio
                 color: '64748B'
               })
             ]
+          }),
+          new Paragraph({
+            spacing: { before: 120 },
+            alignment: AlignmentType.RIGHT,
+            children: [
+              new TextRun({
+                text: `Administrasi Klinik (Periode ${formatDate(appointment.booking_date)}): ${adminLabel}`,
+                size: 16,
+                italics: true,
+                color: '64748B'
+              })
+            ]
           })
         ]
       }
@@ -373,7 +396,12 @@ export async function exportPsychologistReportDocx(appointment, allPatientSessio
  */
 export async function exportTherapistProgressDocx(appointment, allPatientSessions = [], therapistName = 'Terapis Anak') {
   if (!appointment) return;
-  const meta = parseAppointmentNotes(appointment.notes);
+  const meta = parseAppointmentNotes(appointment.notes, appointment.booking_date);
+  const periodAdmin = getAdminByPeriod(appointment.booking_date);
+  const adminHandler = meta.handleBy || periodAdmin;
+  const adminLabel = adminHandler.toLowerCase() !== periodAdmin.toLowerCase()
+    ? `${adminHandler} (PJ Periode: ${periodAdmin})`
+    : adminHandler;
   const patientName = appointment.patient_name || 'Pasien Anak';
   const visitNum = appointment.visit_number || 1;
 
@@ -482,6 +510,12 @@ export async function exportTherapistProgressDocx(appointment, allPatientSession
                   createCell(appointment.doctor_name || 'Layanan Terapi Terpadu', { width: 72 }),
                 ]
               }),
+              new TableRow({
+                children: [
+                  createCell('Administrasi Klinik', { bold: true, width: 28, fill: 'FAF8F5' }),
+                  createCell(adminLabel, { width: 72 }),
+                ]
+              }),
             ]
           }),
 
@@ -522,7 +556,7 @@ export async function exportTherapistProgressDocx(appointment, allPatientSession
                   ]
                 }),
                 ...previousSessions.map((prev, pIdx) => {
-                  const pMeta = parseAppointmentNotes(prev.notes);
+                  const pMeta = parseAppointmentNotes(prev.notes, prev.booking_date);
                   return new Paragraph({
                     spacing: { after: 80 },
                     children: [
@@ -581,6 +615,18 @@ export async function exportTherapistProgressDocx(appointment, allPatientSession
               new TextRun({
                 text: 'Klinik Psikologi Benang Merah',
                 size: 18,
+                color: '64748B'
+              })
+            ]
+          }),
+          new Paragraph({
+            spacing: { before: 120 },
+            alignment: AlignmentType.RIGHT,
+            children: [
+              new TextRun({
+                text: `Administrasi Klinik (Periode ${formatDate(appointment.booking_date)}): ${adminLabel}`,
+                size: 16,
+                italics: true,
                 color: '64748B'
               })
             ]

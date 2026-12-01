@@ -52,7 +52,9 @@ import {
   exportFinancialExcel,
   exportTherapistExcel,
   exportPsychologistExcel,
-  getAvailableYears
+  getAvailableYears,
+  getAdminByPeriod,
+  parseAppointmentNotes
 } from './lib/helpers';
 
 export default function App() {
@@ -130,6 +132,7 @@ export default function App() {
   const [dateRangeFilter, setDateRangeFilter] = useState({ start: '', end: '' });
   const [selectedMonthFilter, setSelectedMonthFilter] = useState(() => new Date().getMonth() + 1);
   const [selectedYearFilter, setSelectedYearFilter] = useState(() => new Date().getFullYear());
+  const [adminHandlerFilter, setAdminHandlerFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   // ============================================================
@@ -144,7 +147,7 @@ export default function App() {
     assignedPsychologist: LIST_PSIKOLOG[0].label,
     directTherapist: '',
     directTherapyMethod: 'Terapi Anak Spesial',
-    handleBy: ADMIN_HANDLERS[0],
+    handleBy: getAdminByPeriod(new Date().toISOString().slice(0, 10)),
     paymentMethod: PAYMENT_METHODS[0],
     bookingDate: new Date().toISOString().slice(0, 10),
     bookingTime: '09:00 WIB',
@@ -526,12 +529,15 @@ export default function App() {
       fetchAppointments();
       fetchVoucherUsage();
 
+      const todayDateStr = new Date().toISOString().slice(0, 10);
       setFormData((prev) => ({
         ...prev,
         patientName: '',
         patientPhone: '',
         patientAge: '',
         visitNumber: 1,
+        handleBy: getAdminByPeriod(todayDateStr),
+        bookingDate: todayDateStr,
         bookingTime: '09:00 WIB',
         serviceTypeInput: '',
         customServicePrice: 0,
@@ -553,6 +559,7 @@ export default function App() {
   const handleQuickAddSession = (patientGroup) => {
     const nextVisitNumber = patientGroup.totalSessions + 1;
     const isDirect = patientGroup.latestSession?.doctor_name === 'Layanan Langsung Terapis';
+    const todayDateStr = new Date().toISOString().slice(0, 10);
 
     setFormData((prev) => ({
       ...prev,
@@ -563,7 +570,8 @@ export default function App() {
       visitNumber: nextVisitNumber,
       assignedPsychologist: patientGroup.latestSession?.doctor_name || LIST_PSIKOLOG[0].label,
       directTherapist: patientGroup.latestSession?.assigned_terapis || prev.directTherapist,
-      bookingDate: new Date().toISOString().slice(0, 10),
+      handleBy: getAdminByPeriod(todayDateStr),
+      bookingDate: todayDateStr,
       bookingTime: '09:00 WIB',
       serviceTypeInput: '',
       customServicePrice: 0,
@@ -990,6 +998,14 @@ export default function App() {
         }
       }
 
+      // 3b. Filter Petugas Handle By Admin (untuk filter Suparnoto aktif / arsip historis Fauzan)
+      if (adminHandlerFilter && adminHandlerFilter !== 'all') {
+        const meta = parseAppointmentNotes(item.notes, item.booking_date);
+        if ((meta.handleBy || '').toLowerCase() !== adminHandlerFilter.toLowerCase()) {
+          return false;
+        }
+      }
+
       // 4. Filter Pencarian Teks & Tanggal (Search Query)
       if (searchQuery.trim() !== '') {
         const q = searchQuery.toLowerCase().trim();
@@ -1004,7 +1020,7 @@ export default function App() {
 
       return true;
     });
-  }, [tabAppointments, selectedDateFilter, dateRangeFilter, selectedMonthFilter, selectedYearFilter, searchQuery]);
+  }, [tabAppointments, selectedDateFilter, dateRangeFilter, selectedMonthFilter, selectedYearFilter, adminHandlerFilter, searchQuery]);
 
   const patientGroups = useMemo(() => {
     return groupAppointmentsByPatient(filteredAppointments);
@@ -1114,7 +1130,8 @@ export default function App() {
                     title="Simulasikan tampilan role lain"
                   >
                     <option value="default">Switch View (Master IT)</option>
-                    <option value="admin:Fauzan Hamdani">View as: Admin (Fauzan)</option>
+                    <option value="admin:Suparnoto">View as: Admin (Suparnoto)</option>
+                    <option value="admin:Fauzan Hamdani">View as: Admin Arsip (Fauzan)</option>
                     <option value="terapis:Shima Adinda Salsabil">View as: Terapis (Shima)</option>
                     <option value="psikolog:M. Azka Maulana, M.Psi., Psikolog">View as: Psikolog (Pak Azka)</option>
                     <option value="psikolog:Sofia Halida Fatma, M.Psi., Psikolog">View as: Psikolog (Bu Sofia)</option>
@@ -1265,7 +1282,8 @@ export default function App() {
                     className="w-full px-3 py-2 bg-amber-50 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold outline-none"
                   >
                     <option value="default">Switch View (Master IT)</option>
-                    <option value="admin:Fauzan Hamdani">View as: Admin (Fauzan)</option>
+                    <option value="admin:Suparnoto">View as: Admin (Suparnoto)</option>
+                    <option value="admin:Fauzan Hamdani">View as: Admin Arsip (Fauzan)</option>
                     <option value="terapis:Shima Adinda Salsabil">View as: Terapis (Shima)</option>
                     <option value="psikolog:M. Azka Maulana, M.Psi., Psikolog">View as: Psikolog (Pak Azka)</option>
                     <option value="psikolog:Sofia Halida Fatma, M.Psi., Psikolog">View as: Psikolog (Bu Sofia)</option>
@@ -1415,7 +1433,7 @@ export default function App() {
               </h2>
               <p className="text-red-100/90 max-w-3xl text-xs md:text-sm leading-relaxed font-light">
                 {hasMasterAccess && 'Akses Master IT: Kontrol backup database cadangan (.json), monitoring multi-role, dan simulasi tampilan seluruh anggota tim.'}
-                {!hasMasterAccess && hasAdminAccess && 'Akses Admin: Kelola pendaftaran pasien, atur Handle By & Metode Pembayaran, pantau pembukuan keuangan, dan terbitkan nota resmi.'}
+                {!hasMasterAccess && hasAdminAccess && `Akses Admin (${activeName}): Kelola pendaftaran pasien, atur Handle By & Metode Pembayaran, pantau pembukuan keuangan, dan terbitkan nota resmi.`}
                 {hasPsychologistAccess && 'Akses Psikolog: Mengisi Anamnesa, Diagnosa, Rancangan Tindak Lanjut & Rujukan secara web-based langsung dari dashboard.'}
                 {hasTherapistAccess && !hasAdminAccess && 'Akses Terapis: Memantau dan memperbarui progress perkembangan terapi anak secara berkelanjutan tanpa file Word.'}
               </p>
@@ -1540,23 +1558,44 @@ export default function App() {
                     setDateRangeFilter({ start: '', end: '' });
                     setSelectedMonthFilter(today.getMonth() + 1);
                     setSelectedYearFilter(today.getFullYear());
+                    setAdminHandlerFilter('all');
                   }}
                   totalItemsCount={filteredAppointments.length}
                 />
 
                 {/* 3. TOOLBAR PENCARIAN & TOTAL DATA */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5 print:hidden">
-                  <div className="relative flex-1 max-w-sm">
-                    <input
-                      type="text"
-                      placeholder="Cari nama pasien atau kata kunci..."
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      className="w-full pl-9 pr-4 py-2 border border-[#EADFD5] rounded-xl text-xs outline-none focus:ring-2 focus:ring-[#701A24] focus:border-transparent transition bg-[#FAF8F5]/50"
-                    />
-                    <span className="absolute left-3 top-2.5">
-                      <SearchIcon className="w-4 h-4 text-gray-400" />
-                    </span>
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2 flex-1">
+                    <div className="relative flex-1 max-w-sm">
+                      <input
+                        type="text"
+                        placeholder="Cari nama pasien atau kata kunci..."
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        className="w-full pl-9 pr-4 py-2 border border-[#EADFD5] rounded-xl text-xs outline-none focus:ring-2 focus:ring-[#701A24] focus:border-transparent transition bg-[#FAF8F5]/50"
+                      />
+                      <span className="absolute left-3 top-2.5">
+                        <SearchIcon className="w-4 h-4 text-gray-400" />
+                      </span>
+                    </div>
+
+                    <select
+                      value={adminHandlerFilter}
+                      onChange={(e) => setAdminHandlerFilter(e.target.value)}
+                      className="px-3 py-2 border border-[#EADFD5] rounded-xl text-xs font-semibold text-gray-700 bg-[#FAF8F5]/70 outline-none focus:ring-2 focus:ring-[#701A24] cursor-pointer"
+                      title="Filter berdasarkan petugas Handle By Admin"
+                    >
+                      <option value="all">Semua Admin (Filter)</option>
+                      {ADMIN_HANDLERS.map((h) => (
+                        <option key={h} value={h}>
+                          {h === 'Suparnoto'
+                            ? 'Suparnoto (Aktif Des 2026+)'
+                            : h === 'Fauzan'
+                            ? 'Fauzan (Arsip Okt–Nov 2026)'
+                            : h}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   <span className="text-xs bg-[#701A24]/10 text-[#701A24] font-bold px-3 py-1.5 rounded-full whitespace-nowrap border border-[#701A24]/20">
