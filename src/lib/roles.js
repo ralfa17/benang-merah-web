@@ -10,7 +10,6 @@ export const ROLE_LABELS = {
 const SHIMA_EMAILS = ['salsabilshima@gmail.com'];
 const CASMI_EMAILS = ['casmi.gustari@benangmerah.id', 'casmigustari@gmail.com', 'casmi.gustari@gmail.com'];
 const RIDHO_EMAILS = ['ridhoalfattaah17@gmail.com'];
-const FAUZAN_EMAILS = ['fauzanhamdani@gmail.com', 'fauzan@benangmerah.id'];
 const SUPARNOTO_EMAILS = ['suparnoto33@gmail.com', 'suparnoto@benangmerah.id'];
 
 export function normalizeRole(rawRole, { email = '', fullName = '' } = {}) {

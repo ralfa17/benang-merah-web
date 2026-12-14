@@ -1139,6 +1139,7 @@ export default function App() {
                     <option value="terapis:Nadifah AM">View as: Terapis (Difa)</option>
                     <option value="terapis:Eka Zahra Nabila Nakhwa">View as: Terapis (Eka)</option>
                     <option value="terapis:Casmi Gustari">View as: Terapis (Casmi)</option>
+                    <option value="terapis:Fatimah Zahra Aulia">View as: Terapis (Farah)</option>
                   </select>
                 </div>
               )}

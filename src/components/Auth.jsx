@@ -88,6 +88,13 @@ const THERAPIST_USERS = [
     roleTitle: 'Terapis Anak',
     dbRole: 'terapis',
     email: 'casmi.gustari@benangmerah.id'
+  },
+  {
+    name: 'Fatimah Zahra Aulia',
+    shortName: 'Farah',
+    roleTitle: 'Terapis Anak',
+    dbRole: 'terapis',
+    email: 'fatimahzahra1063@gmail.com'
   }
 ];
 
