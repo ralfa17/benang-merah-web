@@ -19,8 +19,8 @@ import {
 // ============================================================
 
 const SHIFT_OPTIONS = [
-  { id: 'shift1', label: 'Shift 1 (08:00 – 17:00)', start: '08:00', end: '17:00' },
-  { id: 'shift2', label: 'Shift 2 (17:00 – 20:00)', start: '17:00', end: '20:00' },
+  { id: 'shift1', label: 'Shift 1 (08:00 – 16:00)', start: '08:00', end: '16:00' },
+  { id: 'shift2', label: 'Shift 2 (16:00 – 20:00)', start: '16:00', end: '20:00' },
   { id: 'custom', label: 'Jam Kerja Khusus (Sesuai Jadwal)', start: '', end: '' },
 ];
 

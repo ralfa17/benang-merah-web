@@ -80,12 +80,9 @@ export const CURRENT_ACTIVE_ADMIN_NAME = 'Suparnoto';
 // Fauzan tetap tersedia untuk arsip historis & filter periode Okt–Nov 2026.
 export const ADMIN_HANDLERS = [
   'Suparnoto',
-  'Fauzan',
-  'Shima',
-  'Silviyah',
   'Nadifa',
   'Eka',
-  'Casmi',
+  'Farah',
   'Ridho'
 ];
 
