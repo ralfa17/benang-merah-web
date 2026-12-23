@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { supabase } from './lib/supabase';
 import { saveAs } from 'file-saver';
 import Auth from './components/Auth';
@@ -26,7 +26,10 @@ import {
   MenuIcon,
   CloseIcon,
   ClipboardListIcon,
-  BarChartIcon
+  BarChartIcon,
+  ChevronDownIcon,
+  FilterIcon,
+  PlusIcon
 } from './components/icons';
 import {
   ROLE_LABELS,
@@ -179,6 +182,35 @@ export default function App() {
   const [showShiftReport, setShowShiftReport] = useState(false);
   const [showMonthlyRekap, setShowMonthlyRekap] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  const [mobileFormOpen, setMobileFormOpen] = useState(false);
+  const [toastMessage, setToastMessage] = useState('');
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const timer = setTimeout(() => setToastMessage(''), 4000);
+    return () => clearTimeout(timer);
+  }, [toastMessage]);
+  const moreMenuRef = useRef(null);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const handleClickOutside = (e) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') setMoreMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [moreMenuOpen]);
 
   // State untuk Fitur Kemandirian Terapis (Input Sesi & Edit Jadwal Mandiri)
   const [showTherapistSessionForm, setShowTherapistSessionForm] = useState(false);
@@ -527,6 +559,8 @@ export default function App() {
       if (error) throw error;
 
       setBookingMsg('Pendaftaran pasien berhasil disimpan!');
+      setToastMessage('Pendaftaran pasien berhasil disimpan!');
+      setMobileFormOpen(false);
       fetchAppointments();
       fetchVoucherUsage();
 
@@ -885,9 +919,9 @@ export default function App() {
   // ============================================================
   // 12. FILTERING & PENGELOMPOKAN DATA PASIEN (ACCORDION)
   // ============================================================
-  const tabAppointments = useMemo(() => {
+  // 12a. Strict POV Role Isolation (dipakai oleh ringkasan angka & tab daftar pasien)
+  const roleScopedAppointments = useMemo(() => {
     return appointmentsList.filter((item) => {
-      // 1. STRICT POV ISOLATION UNTUK NAKES (Psikolog & Terapis)
       // Master IT saat mode default (hasMasterAccess=true) & Admin memiliki akses penuh tanpa pembatasan nakes.
       // Saat Master memilih SIMULASI POV Nakes (hasMasterAccess=false), DILARANG BYPASS: Tampilan wajib 100% persis POV Nakes yang disimulasikan!
       if (!hasMasterAccess && !hasAdminAccess) {
@@ -901,7 +935,7 @@ export default function App() {
           }) || docLower.includes(nameLower);
 
           if (!isMyPatient) {
-            return false; // HILANGKAN TOTAL DARI TAMPILAN
+            return false;
           }
         } else if (hasTherapistAccess) {
           const tName = activeName || userName;
@@ -910,12 +944,95 @@ export default function App() {
             : (item.assigned_terapis || '').toLowerCase().includes(tName.toLowerCase());
 
           if (!isMyPatient) {
-            return false; // HILANGKAN TOTAL DARI TAMPILAN
+            return false;
           }
         }
       }
 
-      // 2. Filter Tab Pilihan
+      return true;
+    });
+  }, [
+    appointmentsList,
+    hasMasterAccess,
+    hasAdminAccess,
+    hasPsychologistAccess,
+    hasTherapistAccess,
+    activeName,
+    userName
+  ]);
+
+  // 12b. Ringkasan angka singkat untuk banner header (strict mengikuti roleScopedAppointments)
+  const dashboardSummaryStats = useMemo(() => {
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const currentMonthPrefix = todayStr.slice(0, 7);
+
+    let todayCount = 0;
+    let unpaidCount = 0;
+    let thisMonthCount = 0;
+    let thisMonthPaidCount = 0;
+    let referredCount = 0;
+    const uniquePatients = new Set();
+
+    roleScopedAppointments.forEach((item) => {
+      const bDate = (item.booking_date || '').slice(0, 10);
+      if (bDate === todayStr) todayCount += 1;
+      if (bDate.startsWith(currentMonthPrefix)) {
+        thisMonthCount += 1;
+        if (item.status === 'lunas') thisMonthPaidCount += 1;
+      }
+      if (item.status !== 'lunas') unpaidCount += 1;
+      if ((item.assigned_terapis || '').trim()) referredCount += 1;
+      const pName = (item.patient_name || '').trim().toLowerCase();
+      if (pName) uniquePatients.add(pName);
+    });
+
+    let fourthLabel = 'Total Pasien';
+    let fourthValue = uniquePatients.size;
+    if (!hasMasterAccess && hasAdminAccess) {
+      fourthLabel = 'Lunas Bulan Ini';
+      fourthValue = thisMonthPaidCount;
+    } else if (!hasMasterAccess && hasPsychologistAccess) {
+      fourthLabel = 'Rujukan Terapis';
+      fourthValue = referredCount;
+    }
+
+    return {
+      todayCount,
+      unpaidCount,
+      thisMonthCount,
+      fourthLabel,
+      fourthValue
+    };
+  }, [roleScopedAppointments, hasMasterAccess, hasAdminAccess, hasPsychologistAccess]);
+
+  const tabCounts = useMemo(() => {
+    let azka = 0;
+    let sofia = 0;
+    let direct = 0;
+
+    roleScopedAppointments.forEach((item) => {
+      const docName = item.doctor_name || '';
+      const docLower = docName.toLowerCase();
+      if (docName === 'Layanan Langsung Terapis') {
+        direct += 1;
+      } else if (LIST_PSIKOLOG[0].keywords.some((k) => docLower.includes(k))) {
+        azka += 1;
+      } else if (LIST_PSIKOLOG[1].keywords.some((k) => docLower.includes(k))) {
+        sofia += 1;
+      }
+    });
+
+    return {
+      all: roleScopedAppointments.length,
+      azka,
+      sofia,
+      direct
+    };
+  }, [roleScopedAppointments]);
+
+  const tabAppointments = useMemo(() => {
+    return roleScopedAppointments.filter((item) => {
       const docName = item.doctor_name || '';
 
       if (activeTab === 'all') {
@@ -936,16 +1053,7 @@ export default function App() {
 
       return true;
     });
-  }, [
-    appointmentsList,
-    activeTab,
-    hasMasterAccess,
-    hasAdminAccess,
-    hasPsychologistAccess,
-    hasTherapistAccess,
-    activeName,
-    userName
-  ]);
+  }, [roleScopedAppointments, activeTab]);
 
   const availableYears = useMemo(() => {
     return getAvailableYears(appointmentsList);
@@ -1090,9 +1198,8 @@ export default function App() {
               </div>
             </div>
 
-            {/* USER INFO, SWITCH VIEW, & EXPORT ACTIONS */}
-            {/* USER INFO, SWITCH VIEW, & EXPORT ACTIONS (DESKTOP) */}
-            <div className="hidden lg:flex items-center gap-2">
+            {/* USER INFO & AKSI UTAMA PER ROLE (DESKTOP) */}
+            <div className="hidden lg:flex items-center gap-2.5">
               <div className="text-right mr-1">
                 <p className="text-xs font-bold text-gray-900">{activeName}</p>
                 <span className="inline-block px-2.5 py-0.5 text-[10px] font-bold rounded-full bg-[#701A24]/10 text-[#701A24] uppercase tracking-wider">
@@ -1100,57 +1207,12 @@ export default function App() {
                 </span>
               </div>
 
-              {/* FITUR KHUSUS MASTER: KONTROL BACKUP DATABASE */}
-              {hasMasterAccess && !simulationPersona && (
-                <button
-                  type="button"
-                  onClick={handleBackupDatabase}
-                  className="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white font-semibold rounded-xl text-xs transition shadow-xs flex items-center gap-1.5 active:scale-95"
-                  title="Ekspor Snapshot Data appointments & profiles ke file .json"
-                >
-                  <DownloadIcon className="w-3.5 h-3.5 text-slate-300" />
-                  <span>Backup DB (.json)</span>
-                </button>
-              )}
-
-              {/* FITUR KHUSUS MASTER: SWITCH VIEW SIMULATOR — tampil selama akun asli Master (isRealMaster) */}
-              {isRealMaster && (
-                <div className="relative inline-block">
-                  <select
-                    value={simulationPersona ? `${simulationPersona.role}:${simulationPersona.name}` : 'default'}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val === 'default') {
-                        setSimulationPersona(null);
-                      } else {
-                        const [role, name] = val.split(':');
-                        setSimulationPersona({ role, name });
-                      }
-                    }}
-                    className="px-2.5 py-1.5 bg-amber-50 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold outline-none cursor-pointer hover:bg-amber-100 transition shadow-2xs"
-                    title="Simulasikan tampilan role lain"
-                  >
-                    <option value="default">Switch View (Master IT)</option>
-                    <option value="admin:Suparnoto">View as: Admin (Suparnoto)</option>
-                    <option value="admin:Fauzan Hamdani">View as: Admin Arsip (Fauzan)</option>
-                    <option value="terapis:Shima Adinda Salsabil">View as: Terapis (Shima)</option>
-                    <option value="psikolog:M. Azka Maulana, M.Psi., Psikolog">View as: Psikolog (Pak Azka)</option>
-                    <option value="psikolog:Sofia Halida Fatma, M.Psi., Psikolog">View as: Psikolog (Bu Sofia)</option>
-                    <option value="terapis:Silviyah Wulandari">View as: Terapis (Silvi)</option>
-                    <option value="terapis:Nadifah AM">View as: Terapis (Difa)</option>
-                    <option value="terapis:Eka Zahra Nabila Nakhwa">View as: Terapis (Eka)</option>
-                    <option value="terapis:Casmi Gustari">View as: Terapis (Casmi)</option>
-                    <option value="terapis:Fatimah Zahra Aulia">View as: Terapis (Farah)</option>
-                  </select>
-                </div>
-              )}
-
-              {/* FITUR 1: LAPORAN SHIFT ADMIN & HANDOVER (KHUSUS ADMIN & MASTER SAAT DEFAULT) */}
-              {(hasAdminAccess || hasMasterAccess) && (
+              {/* AKSI UTAMA (1-2 TOMBOL SESUAI PERAN) */}
+              {(hasMasterAccess || hasAdminAccess) && (
                 <button
                   type="button"
                   onClick={() => setShowShiftReport(true)}
-                  className="px-3 py-1.5 bg-[#701A24] hover:bg-[#581524] text-white font-semibold rounded-xl text-xs transition shadow-xs flex items-center gap-1.5 active:scale-95 cursor-pointer"
+                  className="px-3.5 py-2 bg-[#701A24] hover:bg-[#581524] text-white font-semibold rounded-xl text-xs transition shadow-xs flex items-center gap-1.5 active:scale-95 cursor-pointer"
                   title="Form Presensi & Laporan Ringkasan Shift Admin"
                 >
                   <ClipboardListIcon className="w-3.5 h-3.5 text-white" />
@@ -1158,81 +1220,152 @@ export default function App() {
                 </button>
               )}
 
-              {/* FITUR 2: REKAP BULANAN NATIVE EXCEL (.XLSX) (KHUSUS MASTER & PSIKOLOG) */}
-              {(hasMasterAccess || hasPsychologistAccess) && (
-                <button
-                  type="button"
-                  onClick={() => setShowMonthlyRekap(true)}
-                  className="px-3 py-1.5 bg-white hover:bg-[#FAF8F5] text-[#701A24] border border-[#EADFD5] font-semibold rounded-xl text-xs transition shadow-xs flex items-center gap-1.5 active:scale-95 cursor-pointer"
-                  title="Buka Rekap Pasien per Bulan & Download Native .xlsx"
-                >
-                  <BarChartIcon className="w-3.5 h-3.5 text-[#701A24]" />
-                  <span>Rekap Bulanan</span>
-                </button>
-              )}
-
-              {/* QUICK EXCEL SELURUH DATA PASIEN (KHUSUS MASTER) */}
               {hasMasterAccess && (
                 <button
                   type="button"
                   onClick={() => exportFinancialExcel(appointmentsList)}
-                  className="px-3 py-1.5 bg-[#701A24] hover:bg-[#581524] text-white font-semibold rounded-xl text-xs transition shadow-xs flex items-center gap-1.5 active:scale-95 cursor-pointer"
+                  className="px-3.5 py-2 bg-white hover:bg-[#FAF8F5] text-[#701A24] border border-[#EADFD5] font-semibold rounded-xl text-xs transition shadow-xs flex items-center gap-1.5 active:scale-95 cursor-pointer"
                   title="Download Quick Excel Seluruh Pasien & Keuangan (.xlsx)"
                 >
-                  <DownloadIcon className="w-3.5 h-3.5" />
+                  <DownloadIcon className="w-3.5 h-3.5 text-[#701A24]" />
                   <span>Quick Excel</span>
                 </button>
               )}
 
-              {/* QUICK EXCEL PASIEN SENDIRI (KHUSUS PSIKOLOG) */}
               {hasPsychologistAccess && !hasMasterAccess && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const myPatients = appointmentsList.filter((item) => {
-                      const docLower = (item.doctor_name || '').toLowerCase();
-                      const nameLower = activeName.toLowerCase();
-                      return docLower.includes(nameLower) || LIST_PSIKOLOG.some((p) => p.keywords.some((k) => nameLower.includes(k) && docLower.includes(k)));
-                    });
-                    exportPsychologistExcel(myPatients, activeName);
-                  }}
-                  className="px-3 py-1.5 bg-[#701A24] hover:bg-[#581524] text-white font-semibold rounded-xl text-xs transition shadow-xs flex items-center gap-1.5 active:scale-95 cursor-pointer"
-                  title="Download Quick Excel Pasien Psikolog (.xlsx)"
-                >
-                  <DownloadIcon className="w-3.5 h-3.5" />
-                  <span>Quick Excel</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowMonthlyRekap(true)}
+                    className="px-3.5 py-2 bg-[#701A24] hover:bg-[#581524] text-white font-semibold rounded-xl text-xs transition shadow-xs flex items-center gap-1.5 active:scale-95 cursor-pointer"
+                    title="Buka Rekap Pasien per Bulan & Download Native .xlsx"
+                  >
+                    <BarChartIcon className="w-3.5 h-3.5 text-white" />
+                    <span>Rekap Bulanan</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => exportPsychologistExcel(roleScopedAppointments, activeName)}
+                    className="px-3.5 py-2 bg-white hover:bg-[#FAF8F5] text-[#701A24] border border-[#EADFD5] font-semibold rounded-xl text-xs transition shadow-xs flex items-center gap-1.5 active:scale-95 cursor-pointer"
+                    title="Download Quick Excel Pasien Psikolog (.xlsx)"
+                  >
+                    <DownloadIcon className="w-3.5 h-3.5 text-[#701A24]" />
+                    <span>Quick Excel</span>
+                  </button>
+                </>
               )}
 
-              {/* QUICK EXCEL PASIEN RUJUKAN SENDIRI (KHUSUS TERAPIS) */}
               {hasTherapistAccess && !hasMasterAccess && (
                 <button
                   type="button"
-                  onClick={() => {
-                    const myPatients = appointmentsList.filter((item) =>
-                      matchesTherapistAssignment(item.assigned_terapis, activeName)
-                    );
-                    exportTherapistExcel(myPatients, activeName);
-                  }}
-                  className="px-3 py-1.5 bg-[#701A24] hover:bg-[#581524] text-white font-semibold rounded-xl text-xs transition shadow-xs flex items-center gap-1.5 active:scale-95 cursor-pointer"
+                  onClick={() => exportTherapistExcel(roleScopedAppointments, activeName)}
+                  className="px-3.5 py-2 bg-[#701A24] hover:bg-[#581524] text-white font-semibold rounded-xl text-xs transition shadow-xs flex items-center gap-1.5 active:scale-95 cursor-pointer"
                   title="Download Quick Excel Pasien Rujukan Terapis (.xlsx)"
                 >
-                  <DownloadIcon className="w-3.5 h-3.5" />
+                  <DownloadIcon className="w-3.5 h-3.5 text-white" />
                   <span>Quick Excel</span>
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={async () => {
-                  await supabase.auth.signOut();
-                  setSimulationPersona(null);
-                  navigateTo('/');
-                }}
-                className="px-3 py-1.5 bg-white hover:bg-red-50 text-gray-700 hover:text-red-700 font-semibold rounded-xl text-xs transition border border-[#EADFD5] shadow-xs active:scale-95"
-              >
-                Keluar
-              </button>
+              {/* MENU "LAINNYA" (FITUR TEKNIS MASTER, SWITCH VIEW, & KELUAR) */}
+              <div className="relative" ref={moreMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setMoreMenuOpen((prev) => !prev)}
+                  aria-expanded={moreMenuOpen}
+                  aria-haspopup="menu"
+                  className="px-3 py-2 bg-white hover:bg-[#FAF8F5] text-gray-700 hover:text-[#701A24] border border-[#EADFD5] font-semibold rounded-xl text-xs transition shadow-xs flex items-center gap-1.5 active:scale-95 cursor-pointer"
+                >
+                  <span>Lainnya</span>
+                  <ChevronDownIcon className={`w-3.5 h-3.5 transition-transform ${moreMenuOpen ? 'rotate-180' : ''}`} />
+                </button>
+
+                {moreMenuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 mt-2 w-64 bg-white border border-[#EADFD5] rounded-2xl shadow-xl py-2 z-50"
+                  >
+                    {hasMasterAccess && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setShowMonthlyRekap(true);
+                          setMoreMenuOpen(false);
+                        }}
+                        className="w-full px-4 py-2.5 text-left text-xs font-semibold text-gray-700 hover:bg-[#FAF8F5] hover:text-[#701A24] flex items-center gap-2.5 transition cursor-pointer"
+                      >
+                        <BarChartIcon className="w-4 h-4 text-[#701A24]" />
+                        <span>Rekap Bulanan (.xlsx)</span>
+                      </button>
+                    )}
+
+                    {hasMasterAccess && !simulationPersona && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          handleBackupDatabase();
+                          setMoreMenuOpen(false);
+                        }}
+                        className="w-full px-4 py-2.5 text-left text-xs font-semibold text-gray-700 hover:bg-[#FAF8F5] hover:text-[#701A24] flex items-center gap-2.5 transition cursor-pointer"
+                      >
+                        <DownloadIcon className="w-4 h-4 text-slate-600" />
+                        <span>Backup DB (.json)</span>
+                      </button>
+                    )}
+
+                    {isRealMaster && (
+                      <div className="px-4 py-2.5 border-t border-b border-stone-100 my-1 bg-[#FAF8F5]/60">
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                          Switch View (Master IT)
+                        </label>
+                        <select
+                          value={simulationPersona ? `${simulationPersona.role}:${simulationPersona.name}` : 'default'}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === 'default') {
+                              setSimulationPersona(null);
+                            } else {
+                              const [role, name] = val.split(':');
+                              setSimulationPersona({ role, name });
+                            }
+                            setMoreMenuOpen(false);
+                          }}
+                          className="w-full px-2.5 py-1.5 bg-amber-50 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold outline-none cursor-pointer hover:bg-amber-100 transition"
+                          title="Simulasikan tampilan role lain"
+                        >
+                          <option value="default">Switch View (Master IT)</option>
+                          <option value="admin:Suparnoto">View as: Admin (Suparnoto)</option>
+                          <option value="admin:Fauzan Hamdani">View as: Admin Arsip (Fauzan)</option>
+                          <option value="terapis:Shima Adinda Salsabil">View as: Terapis (Shima)</option>
+                          <option value="psikolog:M. Azka Maulana, M.Psi., Psikolog">View as: Psikolog (Pak Azka)</option>
+                          <option value="psikolog:Sofia Halida Fatma, M.Psi., Psikolog">View as: Psikolog (Bu Sofia)</option>
+                          <option value="terapis:Silviyah Wulandari">View as: Terapis (Silvi)</option>
+                          <option value="terapis:Nadifah AM">View as: Terapis (Difa)</option>
+                          <option value="terapis:Eka Zahra Nabila Nakhwa">View as: Terapis (Eka)</option>
+                          <option value="terapis:Casmi Gustari">View as: Terapis (Casmi)</option>
+                          <option value="terapis:Fatimah Zahra Aulia">View as: Terapis (Farah)</option>
+                        </select>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={async () => {
+                        setMoreMenuOpen(false);
+                        await supabase.auth.signOut();
+                        setSimulationPersona(null);
+                        navigateTo('/');
+                      }}
+                      className="w-full px-4 py-2.5 text-left text-xs font-semibold text-red-700 hover:bg-red-50 flex items-center gap-2.5 transition cursor-pointer"
+                    >
+                      <span>Keluar dari Dashboard</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* MOBILE HAMBURGER MENU BUTTON (☰) - KHUSUS LAYAR HP */}
@@ -1243,7 +1376,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-                className="p-2 rounded-xl border border-[#EADFD5] bg-white text-gray-700 hover:text-[#701A24] hover:bg-[#FAF8F5] transition active:scale-95 shadow-2xs"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border border-[#EADFD5] bg-white text-gray-700 hover:text-[#701A24] hover:bg-[#FAF8F5] transition active:scale-95 shadow-2xs"
                 title="Buka Menu Manajemen"
               >
                 {mobileMenuOpen ? <CloseIcon className="w-5 h-5" /> : <MenuIcon className="w-5 h-5" />}
@@ -1265,38 +1398,100 @@ export default function App() {
                 </span>
               </div>
 
-              {/* FITUR KHUSUS MASTER DI MOBILE — tampil selama akun asli Master (isRealMaster) */}
-              {isRealMaster && (
-                <div className="space-y-2 pt-1">
-                  <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Akses Master IT:</p>
-                  <select
-                    value={simulationPersona ? `${simulationPersona.role}:${simulationPersona.name}` : 'default'}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val === 'default') {
-                        setSimulationPersona(null);
-                      } else {
-                        const [role, name] = val.split(':');
-                        setSimulationPersona({ role, name });
-                      }
-                      setMobileMenuOpen(false);
-                    }}
-                    className="w-full px-3 py-2 bg-amber-50 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold outline-none"
-                  >
-                    <option value="default">Switch View (Master IT)</option>
-                    <option value="admin:Suparnoto">View as: Admin (Suparnoto)</option>
-                    <option value="admin:Fauzan Hamdani">View as: Admin Arsip (Fauzan)</option>
-                    <option value="terapis:Shima Adinda Salsabil">View as: Terapis (Shima)</option>
-                    <option value="psikolog:M. Azka Maulana, M.Psi., Psikolog">View as: Psikolog (Pak Azka)</option>
-                    <option value="psikolog:Sofia Halida Fatma, M.Psi., Psikolog">View as: Psikolog (Bu Sofia)</option>
-                    <option value="terapis:Silviyah Wulandari">View as: Terapis (Silvi)</option>
-                    <option value="terapis:Nadifah AM">View as: Terapis (Difa)</option>
-                    <option value="terapis:Eka Zahra Nabila Nakhwa">View as: Terapis (Eka)</option>
-                    <option value="terapis:Casmi Gustari">View as: Terapis (Casmi)</option>
-                    <option value="terapis:Fatimah Zahra Aulia">View as: Terapis (Farah)</option>
-                  </select>
+              {/* AKSI UTAMA PER ROLE DI MOBILE */}
+              <div className="space-y-2 pt-1">
+                <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Aksi Utama:</p>
+                <div className="grid grid-cols-1 gap-2">
+                  {(hasMasterAccess || hasAdminAccess) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowShiftReport(true);
+                        setMobileMenuOpen(false);
+                      }}
+                      className="w-full px-3 py-2.5 bg-[#701A24] text-white font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-xs active:scale-95 cursor-pointer"
+                    >
+                      <ClipboardListIcon className="w-3.5 h-3.5 text-white" />
+                      <span>Laporan Shift</span>
+                    </button>
+                  )}
 
-                  {!simulationPersona && (
+                  {hasMasterAccess && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        exportFinancialExcel(appointmentsList);
+                        setMobileMenuOpen(false);
+                      }}
+                      className="w-full px-3 py-2.5 bg-white text-[#701A24] border border-[#EADFD5] font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-xs active:scale-95 cursor-pointer"
+                    >
+                      <DownloadIcon className="w-3.5 h-3.5 text-[#701A24]" />
+                      <span>Quick Excel (Semua Pasien)</span>
+                    </button>
+                  )}
+
+                  {hasPsychologistAccess && !hasMasterAccess && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMonthlyRekap(true);
+                          setMobileMenuOpen(false);
+                        }}
+                        className="w-full px-3 py-2.5 bg-[#701A24] text-white font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-xs active:scale-95 cursor-pointer"
+                      >
+                        <BarChartIcon className="w-3.5 h-3.5 text-white" />
+                        <span>Rekap Bulanan</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          exportPsychologistExcel(roleScopedAppointments, activeName);
+                          setMobileMenuOpen(false);
+                        }}
+                        className="w-full px-3 py-2.5 bg-white text-[#701A24] border border-[#EADFD5] font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-xs active:scale-95 cursor-pointer"
+                      >
+                        <DownloadIcon className="w-3.5 h-3.5 text-[#701A24]" />
+                        <span>Quick Excel (.xlsx)</span>
+                      </button>
+                    </>
+                  )}
+
+                  {hasTherapistAccess && !hasMasterAccess && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        exportTherapistExcel(roleScopedAppointments, activeName);
+                        setMobileMenuOpen(false);
+                      }}
+                      className="w-full px-3 py-2.5 bg-[#701A24] text-white font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-xs active:scale-95 cursor-pointer"
+                    >
+                      <DownloadIcon className="w-3.5 h-3.5 text-white" />
+                      <span>Quick Excel (.xlsx)</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* LAINNYA: MENU SEKUNDER & TEKNIS MASTER DI MOBILE */}
+              {(isRealMaster || hasMasterAccess) && (
+                <div className="space-y-2 pt-2 border-t border-gray-100">
+                  <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Lainnya:</p>
+                  {hasMasterAccess && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMonthlyRekap(true);
+                        setMobileMenuOpen(false);
+                      }}
+                      className="w-full px-3 py-2 bg-white text-[#701A24] border border-[#EADFD5] font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-xs active:scale-95 cursor-pointer"
+                    >
+                      <BarChartIcon className="w-3.5 h-3.5 text-[#701A24]" />
+                      <span>Rekap Bulanan (.xlsx)</span>
+                    </button>
+                  )}
+
+                  {hasMasterAccess && !simulationPersona && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1309,98 +1504,37 @@ export default function App() {
                       <span>Backup DB Snapshot (.json)</span>
                     </button>
                   )}
+
+                  {isRealMaster && (
+                    <select
+                      value={simulationPersona ? `${simulationPersona.role}:${simulationPersona.name}` : 'default'}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === 'default') {
+                          setSimulationPersona(null);
+                        } else {
+                          const [role, name] = val.split(':');
+                          setSimulationPersona({ role, name });
+                        }
+                        setMobileMenuOpen(false);
+                      }}
+                      className="w-full px-3 py-2 bg-amber-50 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold outline-none"
+                    >
+                      <option value="default">Switch View (Master IT)</option>
+                      <option value="admin:Suparnoto">View as: Admin (Suparnoto)</option>
+                      <option value="admin:Fauzan Hamdani">View as: Admin Arsip (Fauzan)</option>
+                      <option value="terapis:Shima Adinda Salsabil">View as: Terapis (Shima)</option>
+                      <option value="psikolog:M. Azka Maulana, M.Psi., Psikolog">View as: Psikolog (Pak Azka)</option>
+                      <option value="psikolog:Sofia Halida Fatma, M.Psi., Psikolog">View as: Psikolog (Bu Sofia)</option>
+                      <option value="terapis:Silviyah Wulandari">View as: Terapis (Silvi)</option>
+                      <option value="terapis:Nadifah AM">View as: Terapis (Difa)</option>
+                      <option value="terapis:Eka Zahra Nabila Nakhwa">View as: Terapis (Eka)</option>
+                      <option value="terapis:Casmi Gustari">View as: Terapis (Casmi)</option>
+                      <option value="terapis:Fatimah Zahra Aulia">View as: Terapis (Farah)</option>
+                    </select>
+                  )}
                 </div>
               )}
-
-              {/* FITUR OPERASIONAL & EKSPOR DI MOBILE */}
-              <div className="space-y-2 pt-1">
-                <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Operasional & Rekap:</p>
-                
-                {/* AKSI SHIFT & REKAP DI MOBILE */}
-                {((hasAdminAccess || hasMasterAccess) || (hasMasterAccess || hasPsychologistAccess)) && (
-                  <div className={`grid ${(hasAdminAccess || hasMasterAccess) && (hasMasterAccess || hasPsychologistAccess) ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
-                    {(hasAdminAccess || hasMasterAccess) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowShiftReport(true);
-                          setMobileMenuOpen(false);
-                        }}
-                        className="px-3 py-2 bg-[#701A24] text-white font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-xs active:scale-95 cursor-pointer"
-                      >
-                        <ClipboardListIcon className="w-3.5 h-3.5 text-white" />
-                        <span>Laporan Shift</span>
-                      </button>
-                    )}
-                    {(hasMasterAccess || hasPsychologistAccess) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowMonthlyRekap(true);
-                          setMobileMenuOpen(false);
-                        }}
-                        className="px-3 py-2 bg-white text-[#701A24] border border-[#EADFD5] font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-xs active:scale-95 cursor-pointer"
-                      >
-                        <BarChartIcon className="w-3.5 h-3.5 text-[#701A24]" />
-                        <span>Rekap Bulanan</span>
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {/* QUICK EXCEL SELURUH DATA PASIEN DI MOBILE (KHUSUS MASTER) */}
-                {hasMasterAccess && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      exportFinancialExcel(appointmentsList);
-                      setMobileMenuOpen(false);
-                    }}
-                    className="w-full px-3 py-2 bg-[#701A24] text-white font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-xs active:scale-95 cursor-pointer"
-                  >
-                    <DownloadIcon className="w-3.5 h-3.5" />
-                    <span>Quick Excel (Semua Pasien)</span>
-                  </button>
-                )}
-
-                {/* QUICK EXCEL PASIEN SENDIRI DI MOBILE (KHUSUS PSIKOLOG) */}
-                {hasPsychologistAccess && !hasMasterAccess && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const myPatients = appointmentsList.filter((item) => {
-                        const docLower = (item.doctor_name || '').toLowerCase();
-                        const nameLower = activeName.toLowerCase();
-                        return docLower.includes(nameLower) || LIST_PSIKOLOG.some((p) => p.keywords.some((k) => nameLower.includes(k) && docLower.includes(k)));
-                      });
-                      exportPsychologistExcel(myPatients, activeName);
-                      setMobileMenuOpen(false);
-                    }}
-                    className="w-full px-3 py-2 bg-[#701A24] text-white font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-xs active:scale-95 cursor-pointer"
-                  >
-                    <DownloadIcon className="w-3.5 h-3.5" />
-                    <span>Quick Excel (.xlsx)</span>
-                  </button>
-                )}
-
-                {/* QUICK EXCEL PASIEN RUJUKAN DI MOBILE (KHUSUS TERAPIS) */}
-                {hasTherapistAccess && !hasMasterAccess && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const myPatients = appointmentsList.filter((item) =>
-                        matchesTherapistAssignment(item.assigned_terapis, activeName)
-                      );
-                      exportTherapistExcel(myPatients, activeName);
-                      setMobileMenuOpen(false);
-                    }}
-                    className="w-full px-3 py-2 bg-[#701A24] text-white font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-xs active:scale-95 cursor-pointer"
-                  >
-                    <DownloadIcon className="w-3.5 h-3.5" />
-                    <span>Quick Excel (.xlsx)</span>
-                  </button>
-                )}
-              </div>
 
               {/* LOGOUT BUTTON DI MOBILE */}
               <div className="pt-2 border-t border-gray-100">
@@ -1424,22 +1558,42 @@ export default function App() {
         {/* ISI DASHBOARD UTAMA */}
         <main className="max-w-7xl mx-auto px-6 py-8 print:p-0">
           
-          {/* BANNER UTAMA DENGAN GRADIENT MAROON KLASIK */}
-          <div className="bg-gradient-to-r from-[#701A24] via-[#5D151E] to-[#420E15] rounded-3xl p-6 md:p-8 text-white shadow-xl mb-6 print:hidden relative overflow-hidden">
-            <div className="relative z-10">
-              <div className="inline-flex items-center gap-1.5 bg-white/10 px-3.5 py-1 rounded-full text-xs font-semibold text-red-100 mb-3 backdrop-blur-sm border border-white/10">
-                <SparklesIcon className="w-3.5 h-3.5 text-red-200" />
-                Portal Rekam Medis & Manajemen Pasien Terintegrasi
+          {/* RINGKASAN ANGKA HARIAN DENGAN GRADIENT MAROON KLASIK */}
+          <div className="bg-gradient-to-r from-[#701A24] via-[#5D151E] to-[#420E15] rounded-3xl p-5 md:p-6 text-white shadow-xl mb-6 print:hidden relative overflow-hidden">
+            <div className="relative z-10 flex flex-col gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-red-100/80">
+                    Ringkasan Operasional · {ROLE_LABELS[activeRole] || activeRole}
+                  </p>
+                  <h2 className="text-xl md:text-2xl font-serif font-bold tracking-tight">
+                    Halo, {activeName}
+                  </h2>
+                </div>
+                <span className="inline-flex items-center gap-1.5 bg-white/10 px-3 py-1 rounded-full text-xs font-semibold text-red-100 backdrop-blur-sm border border-white/15">
+                  <SparklesIcon className="w-3.5 h-3.5 text-red-200" />
+                  Data Terkini
+                </span>
               </div>
-              <h2 className="text-2xl md:text-3xl font-serif font-bold mb-2 tracking-tight">
-                Dashboard Operasional Tim Benang Merah
-              </h2>
-              <p className="text-red-100/90 max-w-3xl text-xs md:text-sm leading-relaxed font-light">
-                {hasMasterAccess && 'Akses Master IT: Kontrol backup database cadangan (.json), monitoring multi-role, dan simulasi tampilan seluruh anggota tim.'}
-                {!hasMasterAccess && hasAdminAccess && `Akses Admin (${activeName}): Kelola pendaftaran pasien, atur Handle By & Metode Pembayaran, pantau pembukuan keuangan, dan terbitkan nota resmi.`}
-                {hasPsychologistAccess && 'Akses Psikolog: Mengisi Anamnesa, Diagnosa, Rancangan Tindak Lanjut & Rujukan secara web-based langsung dari dashboard.'}
-                {hasTherapistAccess && !hasAdminAccess && 'Akses Terapis: Memantau dan memperbarui progress perkembangan terapi anak secara berkelanjutan tanpa file Word.'}
-              </p>
+
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="bg-white/10 backdrop-blur-sm border border-white/15 rounded-2xl px-4 py-3">
+                  <p className="text-[11px] font-medium text-red-100/85">Pasien Hari Ini</p>
+                  <p className="text-2xl font-bold mt-0.5 tabular-nums">{dashboardSummaryStats.todayCount}</p>
+                </div>
+                <div className="bg-white/10 backdrop-blur-sm border border-white/15 rounded-2xl px-4 py-3">
+                  <p className="text-[11px] font-medium text-red-100/85">Sesi Belum Lunas</p>
+                  <p className="text-2xl font-bold mt-0.5 tabular-nums">{dashboardSummaryStats.unpaidCount}</p>
+                </div>
+                <div className="bg-white/10 backdrop-blur-sm border border-white/15 rounded-2xl px-4 py-3">
+                  <p className="text-[11px] font-medium text-red-100/85">Sesi Bulan Ini</p>
+                  <p className="text-2xl font-bold mt-0.5 tabular-nums">{dashboardSummaryStats.thisMonthCount}</p>
+                </div>
+                <div className="bg-white/10 backdrop-blur-sm border border-white/15 rounded-2xl px-4 py-3">
+                  <p className="text-[11px] font-medium text-red-100/85">{dashboardSummaryStats.fourthLabel}</p>
+                  <p className="text-2xl font-bold mt-0.5 tabular-nums">{dashboardSummaryStats.fourthValue}</p>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1449,22 +1603,17 @@ export default function App() {
           <div className="flex flex-col lg:grid lg:grid-cols-12 gap-8 items-start print:block">
 
             {/* ================================================================ */}
-            {/* KOLOM FORM (MOBILE: order-1 = PALING ATAS | DESKTOP: col kanan) */}
+            {/* KOLOM FORM (DESKTOP: panel samping kanan | MOBILE: bottom sheet) */}
             {/* ================================================================ */}
             {hasAdminAccess && (
-              <div className="w-full order-1 lg:order-2 lg:col-span-5 xl:col-span-4 print:hidden">
+              <div className="hidden lg:block lg:order-2 lg:col-span-5 xl:col-span-4 print:hidden">
                 <PatientForm
                   formData={formData}
                   setFormData={setFormData}
                   onSubmit={handleRegisterPatient}
                   submitting={submitting}
                   bookingMsg={bookingMsg}
-                  checkingVoucher={checkingVoucher}
-                  onApplyVoucher={handleApplyVoucher}
-                  voucherMsg={voucherMsg}
                   activeTherapistList={activeTherapistList}
-                  voucherUsedCount={voucherUsedCount}
-                  maxVoucherQuota={MAX_OPENING_VOUCHER_QUOTA}
                 />
               </div>
             )}
@@ -1485,125 +1634,207 @@ export default function App() {
 
               <div className="bg-white p-5 sm:p-6 rounded-3xl border border-[#EADFD5] shadow-sm">
                 
-                {/* 1. NAVIGASI TAB UTAMA */}
-                <div className="flex flex-wrap gap-2 mb-6 border-b border-[#EADFD5] pb-4">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab('all');
-                      setSelectedDateFilter('');
-                      setDateRangeFilter({ start: '', end: '' });
-                    }}
-                    className={`px-4 py-2.5 rounded-2xl font-bold text-xs transition flex items-center gap-2 border shadow-xs ${
-                      activeTab === 'all'
-                        ? 'bg-slate-800 text-white border-slate-800 shadow-sm'
-                        : 'bg-white text-gray-700 border-[#EADFD5] hover:border-slate-400 hover:bg-slate-50'
-                    }`}
-                  >
-                    <UserIcon className={`w-4 h-4 ${activeTab === 'all' ? 'text-white' : 'text-slate-600'}`} />
-                    <span>Semua Pasien ({appointmentsList.length})</span>
-                  </button>
-
-                  {LIST_PSIKOLOG.map((p, idx) => (
+                {/* 1. NAVIGASI TAB UTAMA (GESER HORIZONTAL DI MOBILE + JUMLAH PER TAB + INDIKATOR TEPI) */}
+                <div className="relative mb-5 border-b border-[#EADFD5] pb-3.5">
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1 pr-8 scroll-smooth">
                     <button
-                      key={p.id}
                       type="button"
                       onClick={() => {
-                        setActiveTab(p.id);
+                        setActiveTab('all');
                         setSelectedDateFilter('');
                         setDateRangeFilter({ start: '', end: '' });
                       }}
-                      className={`px-4 py-2.5 rounded-2xl font-bold text-xs transition flex items-center gap-2 border shadow-xs ${
-                        activeTab === p.id
-                          ? 'bg-[#701A24] text-white border-[#701A24] shadow-sm'
-                          : 'bg-white text-gray-700 border-[#EADFD5] hover:border-[#701A24]/40 hover:bg-[#701A24]/5'
+                      className={`shrink-0 whitespace-nowrap min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-2xl font-bold text-sm sm:text-xs transition flex items-center gap-2 border shadow-xs cursor-pointer ${
+                        activeTab === 'all'
+                          ? 'bg-slate-800 text-white border-slate-800 shadow-sm'
+                          : 'bg-white text-gray-700 border-[#EADFD5] hover:border-slate-400 hover:bg-slate-50'
                       }`}
                     >
-                      <StethoscopeIcon className={`w-4 h-4 ${activeTab === p.id ? 'text-white' : 'text-[#701A24]'}`} />
-                      <span>Pasien Psikolog {idx === 0 ? 'A' : 'B'}: {p.shortName}</span>
+                      <UserIcon className={`w-4 h-4 ${activeTab === 'all' ? 'text-white' : 'text-slate-600'}`} />
+                      <span>Semua Pasien ({tabCounts.all})</span>
                     </button>
-                  ))}
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab('direct');
-                      setSelectedDateFilter('');
-                      setDateRangeFilter({ start: '', end: '' });
-                    }}
-                    className={`px-4 py-2.5 rounded-2xl font-bold text-xs transition flex items-center gap-2 border shadow-xs ${
-                      activeTab === 'direct'
-                        ? 'bg-blue-700 text-white border-blue-700 shadow-sm'
-                        : 'bg-white text-gray-700 border-[#EADFD5] hover:border-blue-400 hover:bg-blue-50/30'
-                    }`}
-                  >
-                    <SparklesIcon className={`w-4 h-4 ${activeTab === 'direct' ? 'text-white' : 'text-blue-700'}`} />
-                    <span>Direct Terapis (Anak)</span>
-                  </button>
+                    {LIST_PSIKOLOG.map((p, idx) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(p.id);
+                          setSelectedDateFilter('');
+                          setDateRangeFilter({ start: '', end: '' });
+                        }}
+                        className={`shrink-0 whitespace-nowrap min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-2xl font-bold text-sm sm:text-xs transition flex items-center gap-2 border shadow-xs cursor-pointer ${
+                          activeTab === p.id
+                            ? 'bg-[#701A24] text-white border-[#701A24] shadow-sm'
+                            : 'bg-white text-gray-700 border-[#EADFD5] hover:border-[#701A24]/40 hover:bg-[#701A24]/5'
+                        }`}
+                      >
+                        <StethoscopeIcon className={`w-4 h-4 ${activeTab === 'direct' ? 'text-[#701A24]' : activeTab === p.id ? 'text-white' : 'text-[#701A24]'}`} />
+                        <span>Psikolog {idx === 0 ? 'A' : 'B'}: {p.shortName} ({tabCounts[p.id] || 0})</span>
+                      </button>
+                    ))}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('direct');
+                        setSelectedDateFilter('');
+                        setDateRangeFilter({ start: '', end: '' });
+                      }}
+                      className={`shrink-0 whitespace-nowrap min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-2xl font-bold text-sm sm:text-xs transition flex items-center gap-2 border shadow-xs cursor-pointer ${
+                        activeTab === 'direct'
+                          ? 'bg-blue-700 text-white border-blue-700 shadow-sm'
+                          : 'bg-white text-gray-700 border-[#EADFD5] hover:border-blue-400 hover:bg-blue-50/30'
+                      }`}
+                    >
+                      <SparklesIcon className={`w-4 h-4 ${activeTab === 'direct' ? 'text-white' : 'text-blue-700'}`} />
+                      <span>Terapi Langsung ({tabCounts.direct})</span>
+                    </button>
+                  </div>
+                  {/* Indikator tepi kanan bahwa tab bisa digeser horizontal */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-0 top-0 bottom-3.5 w-8 bg-gradient-to-l from-white via-white/80 to-transparent lg:hidden"
+                  />
                 </div>
 
-                {/* 2. FILTER TANGGAL (SPESIFIK, RENTANG TANGGAL, & KOTAK SESI) */}
-                <DateFilterPills
-                  availableDates={availableDates}
-                  selectedDate={selectedDateFilter}
-                  onSelectDate={setSelectedDateFilter}
-                  startDate={dateRangeFilter.start}
-                  endDate={dateRangeFilter.end}
-                  onDateRangeChange={setDateRangeFilter}
-                  selectedMonth={selectedMonthFilter}
-                  onMonthChange={setSelectedMonthFilter}
-                  selectedYear={selectedYearFilter}
-                  onYearChange={setSelectedYearFilter}
-                  availableYears={availableYears}
-                  onResetAllDateFilters={() => {
-                    const today = new Date();
-                    setSelectedDateFilter('');
-                    setDateRangeFilter({ start: '', end: '' });
-                    setSelectedMonthFilter(today.getMonth() + 1);
-                    setSelectedYearFilter(today.getFullYear());
-                    setAdminHandlerFilter('all');
-                  }}
-                  totalItemsCount={filteredAppointments.length}
-                />
-
-                {/* 3. TOOLBAR PENCARIAN & TOTAL DATA */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5 print:hidden">
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-2 flex-1">
-                    <div className="relative flex-1 max-w-sm">
+                {/* 2. BARIS UTAMA: PENCARIAN, TANGGAL, FILTER ADMIN (KHUSUS ROLE ADMIN/MASTER), & TOMBOL FILTER */}
+                <div className="sticky top-[64px] z-20 lg:static bg-white/95 backdrop-blur-sm lg:bg-transparent lg:backdrop-blur-none -mx-2 px-2 py-2.5 lg:mx-0 lg:p-0 rounded-2xl mb-3 border-b border-stone-100 lg:border-b-0 print:hidden">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                    {/* Kolom Pencarian */}
+                    <div className="relative flex-1 min-w-0">
                       <input
                         type="text"
                         placeholder="Cari nama pasien atau kata kunci..."
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        className="w-full pl-9 pr-4 py-2 border border-[#EADFD5] rounded-xl text-xs outline-none focus:ring-2 focus:ring-[#701A24] focus:border-transparent transition bg-[#FAF8F5]/50"
+                        className="w-full min-h-[44px] sm:min-h-[38px] pl-10 pr-10 py-2 border border-[#EADFD5] rounded-xl text-sm sm:text-xs outline-none focus:ring-2 focus:ring-[#701A24] focus:border-transparent transition bg-[#FAF8F5]/70"
                       />
-                      <span className="absolute left-3 top-2.5">
+                      <span className="absolute left-3.5 top-3 sm:top-2.5 pointer-events-none">
                         <SearchIcon className="w-4 h-4 text-gray-400" />
                       </span>
+                      {searchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery('')}
+                          aria-label="Hapus pencarian"
+                          className="absolute right-2 top-1.5 sm:top-1 min-w-[32px] min-h-[32px] flex items-center justify-center text-gray-400 hover:text-gray-700 cursor-pointer"
+                        >
+                          <CloseIcon className="w-4 h-4" />
+                        </button>
+                      )}
                     </div>
 
-                    <select
-                      value={adminHandlerFilter}
-                      onChange={(e) => setAdminHandlerFilter(e.target.value)}
-                      className="px-3 py-2 border border-[#EADFD5] rounded-xl text-xs font-semibold text-gray-700 bg-[#FAF8F5]/70 outline-none focus:ring-2 focus:ring-[#701A24] cursor-pointer"
-                      title="Filter berdasarkan petugas Handle By Admin"
-                    >
-                      <option value="all">Semua Admin (Filter)</option>
-                      {ADMIN_HANDLERS.map((h) => (
-                        <option key={h} value={h}>
-                          {h === 'Suparnoto'
-                            ? 'Suparnoto (Aktif Des 2026+)'
-                            : h === 'Fauzan'
-                            ? 'Fauzan (Arsip Okt–Nov 2026)'
-                            : h}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                    {/* Baris Kontrol Sekunder di Mobile (Tanggal + Filter Admin + Tombol Filter) */}
+                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                      <input
+                        type="date"
+                        value={selectedDateFilter}
+                        onChange={(e) => setSelectedDateFilter(e.target.value)}
+                        aria-label="Filter tanggal sesi"
+                        title="Filter tanggal sesi spesifik"
+                        className="flex-1 sm:flex-none min-h-[44px] sm:min-h-[38px] px-3 py-2 border border-[#EADFD5] rounded-xl text-sm sm:text-xs font-semibold text-gray-700 bg-[#FAF8F5]/70 outline-none focus:ring-2 focus:ring-[#701A24] cursor-pointer"
+                      />
 
+                      {(hasMasterAccess || hasAdminAccess) && (
+                        <select
+                          value={adminHandlerFilter}
+                          onChange={(e) => setAdminHandlerFilter(e.target.value)}
+                          aria-label="Filter petugas admin"
+                          className="flex-1 sm:flex-none min-h-[44px] sm:min-h-[38px] px-3 py-2 border border-[#EADFD5] rounded-xl text-sm sm:text-xs font-semibold text-gray-700 bg-[#FAF8F5]/70 outline-none focus:ring-2 focus:ring-[#701A24] cursor-pointer"
+                          title="Filter berdasarkan petugas Handle By Admin"
+                        >
+                          <option value="all">Semua Admin</option>
+                          {ADMIN_HANDLERS.map((h) => (
+                            <option key={h} value={h}>
+                              {h === 'Suparnoto'
+                                ? 'Suparnoto (Aktif Des 2026+)'
+                                : h === 'Fauzan'
+                                ? 'Fauzan (Arsip Okt–Nov 2026)'
+                                : h}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+
+                      {(() => {
+                        const now = new Date();
+                        const hasAdvanced = Boolean(
+                          dateRangeFilter.start ||
+                          dateRangeFilter.end ||
+                          selectedMonthFilter !== now.getMonth() + 1 ||
+                          selectedYearFilter !== now.getFullYear()
+                        );
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => setShowAdvancedFilters((prev) => !prev)}
+                            aria-expanded={showAdvancedFilters}
+                            className={`min-h-[44px] sm:min-h-[38px] px-3.5 py-2 rounded-xl text-sm sm:text-xs font-semibold border transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                              showAdvancedFilters || hasAdvanced
+                                ? 'bg-[#701A24] text-white border-[#701A24] shadow-xs'
+                                : 'bg-white text-gray-700 border-[#EADFD5] hover:bg-[#FAF8F5] hover:text-[#701A24]'
+                            }`}
+                          >
+                            <FilterIcon className="w-3.5 h-3.5" />
+                            <span>Filter</span>
+                            {hasAdvanced && (
+                              <span className="w-2 h-2 rounded-full bg-amber-300" aria-hidden="true" />
+                            )}
+                          </button>
+                        );
+                      })()}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 2b. FILTER LANJUTAN (BULAN, RENTANG TANGGAL, CHIP TANGGAL) — BUKA-TUTUP */}
+                {showAdvancedFilters && (
+                  <DateFilterPills
+                    availableDates={availableDates}
+                    selectedDate={selectedDateFilter}
+                    onSelectDate={setSelectedDateFilter}
+                    startDate={dateRangeFilter.start}
+                    endDate={dateRangeFilter.end}
+                    onDateRangeChange={setDateRangeFilter}
+                    selectedMonth={selectedMonthFilter}
+                    onMonthChange={setSelectedMonthFilter}
+                    selectedYear={selectedYearFilter}
+                    onYearChange={setSelectedYearFilter}
+                    availableYears={availableYears}
+                    onResetAllDateFilters={() => {
+                      const today = new Date();
+                      setSelectedDateFilter('');
+                      setDateRangeFilter({ start: '', end: '' });
+                      setSelectedMonthFilter(today.getMonth() + 1);
+                      setSelectedYearFilter(today.getFullYear());
+                      setAdminHandlerFilter('all');
+                    }}
+                    totalItemsCount={filteredAppointments.length}
+                  />
+                )}
+
+                {/* 3. RINGKASAN JUMLAH DATA HASIL FILTER */}
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-4 print:hidden">
                   <span className="text-xs bg-[#701A24]/10 text-[#701A24] font-bold px-3 py-1.5 rounded-full whitespace-nowrap border border-[#701A24]/20">
                     {patientGroups.length} Pasien Terdaftar ({filteredAppointments.length} Total Sesi)
                   </span>
+                  {(selectedDateFilter || dateRangeFilter.start || dateRangeFilter.end || (hasMasterAccess || hasAdminAccess ? adminHandlerFilter !== 'all' : false)) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const today = new Date();
+                        setSelectedDateFilter('');
+                        setDateRangeFilter({ start: '', end: '' });
+                        setSelectedMonthFilter(today.getMonth() + 1);
+                        setSelectedYearFilter(today.getFullYear());
+                        setAdminHandlerFilter('all');
+                      }}
+                      className="text-[11px] font-semibold text-[#701A24] hover:underline cursor-pointer"
+                    >
+                      Reset filter aktif
+                    </button>
+                  )}
                 </div>
 
                 {/* 4. DAFTAR PASIEN SINGLE ROW ACCORDION */}
@@ -1613,16 +1844,34 @@ export default function App() {
                     <p>Memuat daftar pasien...</p>
                   </div>
                 ) : patientGroups.length === 0 ? (
-                  <div className="text-center py-16 text-gray-400 text-xs border border-dashed border-[#EADFD5] rounded-2xl p-6 bg-[#FAF8F5]/40">
-                    <UserIcon className="w-8 h-8 text-gray-300 mx-auto mb-2" />
-                    <p className="font-semibold text-gray-600">
+                  <div className="text-center py-14 text-gray-500 text-sm sm:text-xs border border-dashed border-[#EADFD5] rounded-2xl p-6 bg-[#FAF8F5]/50">
+                    <UserIcon className="w-9 h-9 text-gray-300 mx-auto mb-2.5" />
+                    <p className="font-bold text-gray-700 text-sm">
                       {searchQuery
-                        ? `Tidak ditemukan pasien dengan keyword "${searchQuery}"`
-                        : 'Belum ada jadwal pasien di filter atau tab ini.'}
+                        ? `Belum ada pasien untuk kata kunci "${searchQuery}"`
+                        : 'Belum ada pasien pada filter ini'}
                     </p>
-                    <p className="text-[11px] text-gray-400 mt-1">
-                      Silakan pilih tab lain, reset filter tanggal, atau tambah pasien baru melalui form di samping.
+                    <p className="text-sm sm:text-xs text-gray-500 mt-1 max-w-md mx-auto">
+                      Coba ubah kata kunci pencarian, pilih bulan atau tanggal lain, atau pindah tab layanan.
                     </p>
+                    {(searchQuery || selectedDateFilter || dateRangeFilter.start || dateRangeFilter.end || activeTab !== 'all' || adminHandlerFilter !== 'all') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const today = new Date();
+                          setSearchQuery('');
+                          setActiveTab('all');
+                          setSelectedDateFilter('');
+                          setDateRangeFilter({ start: '', end: '' });
+                          setSelectedMonthFilter(today.getMonth() + 1);
+                          setSelectedYearFilter(today.getFullYear());
+                          setAdminHandlerFilter('all');
+                        }}
+                        className="mt-4 min-h-[44px] sm:min-h-[38px] px-4 py-2 bg-white hover:bg-[#FAF8F5] text-[#701A24] border border-[#EADFD5] rounded-xl text-sm sm:text-xs font-bold transition shadow-xs cursor-pointer"
+                      >
+                        Reset Semua Filter
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-3.5">
@@ -1949,6 +2198,75 @@ export default function App() {
             matchesTherapistAssignment={matchesTherapistAssignment}
             onClose={() => setShowMonthlyRekap(false)}
           />
+        )}
+
+        {/* TOMBOL MELAYANG "+ PASIEN BARU" & BOTTOM SHEET FORM KHUSUS MOBILE (ADMIN & MASTER) */}
+        {hasAdminAccess && (
+          <>
+            <button
+              type="button"
+              onClick={() => setMobileFormOpen(true)}
+              className="fixed bottom-5 right-5 z-40 lg:hidden px-5 py-3.5 bg-[#701A24] hover:bg-[#581524] text-white font-bold text-xs rounded-full shadow-xl flex items-center gap-2 active:scale-95 transition print:hidden cursor-pointer"
+            >
+              <PlusIcon className="w-4 h-4" />
+              <span>Pasien Baru</span>
+            </button>
+
+            {mobileFormOpen && (
+              <div
+                className="fixed inset-0 z-50 lg:hidden flex items-end sm:items-center justify-center bg-stone-900/50 backdrop-blur-xs print:hidden"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) setMobileFormOpen(false);
+                }}
+              >
+                <div className="w-full sm:max-w-lg max-h-[92vh] bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-y-auto animate-fade-up">
+                  <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-sm border-b border-[#EADFD5] px-4 py-3 flex items-center justify-between">
+                    <span className="font-serif font-bold text-sm text-[#701A24]">
+                      Pendaftaran Pasien Baru
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMobileFormOpen(false)}
+                      aria-label="Tutup form"
+                      className="px-3 py-1.5 rounded-xl border border-[#EADFD5] bg-[#FAF8F5] text-xs font-semibold text-gray-700 hover:text-[#701A24] flex items-center gap-1 cursor-pointer"
+                    >
+                      <CloseIcon className="w-3.5 h-3.5" />
+                      <span>Tutup</span>
+                    </button>
+                  </div>
+                  <PatientForm
+                    formData={formData}
+                    setFormData={setFormData}
+                    onSubmit={handleRegisterPatient}
+                    submitting={submitting}
+                    bookingMsg={bookingMsg}
+                    activeTherapistList={activeTherapistList}
+                    isMobileSheet
+                  />
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* TOAST KONFIRMASI SETELAH SIMPAN */}
+        {toastMessage && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-50 max-w-sm bg-emerald-700 text-white px-4 py-3 rounded-2xl shadow-xl border border-emerald-500/40 flex items-center gap-2.5 text-sm font-semibold animate-fade-up print:hidden"
+          >
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-300 shrink-0" aria-hidden="true" />
+            <span className="flex-1">{toastMessage}</span>
+            <button
+              type="button"
+              onClick={() => setToastMessage('')}
+              aria-label="Tutup notifikasi"
+              className="min-w-[32px] min-h-[32px] flex items-center justify-center rounded-lg hover:bg-emerald-600 transition cursor-pointer"
+            >
+              <CloseIcon className="w-4 h-4" />
+            </button>
+          </div>
         )}
 
         {/* PWA INSTALL PROMPT */}

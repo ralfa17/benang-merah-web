@@ -118,6 +118,16 @@ export default function PatientAccordionRow({
   const incentiveCount = incentiveSessions.length;
   const incentiveReady = incentiveCount >= THERAPIST_INCENTIVE_SESSION_THRESHOLD;
 
+  // Prioritas jadwal: cari sesi mendatang terdekat (>= hari ini), atau fallback ke sesi terakhir
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const upcomingSessions = sessions
+    .filter((s) => (s.booking_date || '').slice(0, 10) >= todayStr)
+    .sort((a, b) => (a.booking_date || '').localeCompare(b.booking_date || ''));
+  const nextSession = upcomingSessions[0] || null;
+  const displaySession = nextSession || latestSession;
+  const isUpcomingSession = Boolean(nextSession);
+
   return (
     <div className="border border-[#EADFD5] rounded-2xl overflow-hidden bg-white shadow-xs hover:shadow-md transition-all duration-200">
       {/* HEADER CARD SINGLE ROW (KLIK UNTUK BUKA/TUTUP ACCORDION) */}
@@ -125,143 +135,136 @@ export default function PatientAccordionRow({
         onClick={handleToggleAccordion}
         className="p-4 sm:p-5 cursor-pointer bg-white hover:bg-[#FAF8F5]/80 transition-colors flex flex-col md:flex-row md:items-center justify-between gap-3 select-none"
       >
-        {/* Kolom Kiri: Nama Pasien, Usia, Telepon, & Tag Jumlah Sesi */}
-        <div className="flex items-start sm:items-center gap-3.5">
+        {/* Prioritas 1 & 2: Nama Pasien & Jadwal Sesi Berikutnya */}
+        <div className="flex items-start sm:items-center gap-3.5 min-w-0">
           <div className="w-10 h-10 rounded-xl bg-[#701A24]/10 border border-[#701A24]/20 flex items-center justify-center text-[#701A24] shrink-0">
             <UserIcon className="w-5 h-5 text-[#701A24]" />
           </div>
 
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              {canViewPatientIdentity ? (
-                <h4 className="font-serif font-bold text-base text-gray-900 leading-tight">
-                  {patientName}
-                </h4>
-              ) : (
-                <div className="flex items-center gap-2">
-                  <span className="font-mono font-bold text-sm text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-lg border border-slate-300 select-none tracking-widest">
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 bg-[#F5EBE6] text-[#6B1D2F] border border-[#E8D5CE] rounded-full px-2.5 py-0.5 text-xs font-medium">
-                    <LockIcon className="w-3 h-3 text-[#6B1D2F]" />
-                    <span>Pasien Terproteksi</span>
-                  </span>
-                </div>
-              )}
-              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-                {age ? `${age} Tahun` : 'Usia -'}
-              </span>
-              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#701A24] text-white shadow-xs">
-                {totalSessions} Sesi Kunjungan
-              </span>
-            </div>
+          <div className="min-w-0">
+            <h4 className="font-serif font-bold text-base text-gray-900 leading-tight truncate">
+              {patientName}
+            </h4>
 
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-500 mt-1.5 font-medium">
-              {phone && (
-                <span className="flex items-center gap-1 text-slate-600">
-                  <PhoneIcon className="w-3.5 h-3.5 text-gray-400" />
-                  {canViewPatientIdentity ? phone : '0812-••••-••••'}
+            {displaySession && (
+              <p className="flex items-center gap-1.5 text-sm sm:text-xs text-slate-600 mt-1 font-medium">
+                <CalendarIcon className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#701A24] shrink-0" />
+                <span>
+                  {isUpcomingSession ? 'Jadwal Berikutnya:' : 'Sesi Terakhir:'}{' '}
+                  <strong className="text-gray-800">{formatDate(displaySession.booking_date)}</strong>
+                  {displaySession.booking_time ? ` (${displaySession.booking_time})` : ''}
                 </span>
-              )}
-              {latestSession && (
-                <span className="flex items-center gap-1 text-slate-600">
-                  <CalendarIcon className="w-3.5 h-3.5 text-gray-400" />
-                  Sesi Terakhir: {formatDate(latestSession.booking_date)} ({latestSession.booking_time || 'Sesuai Janji'})
-                </span>
-              )}
-              {latestSession?.doctor_name && (
-                <span className="text-gray-500">
-                  PJ: <strong className="text-gray-700">{canViewPatientIdentity ? latestSession.doctor_name.split(',')[0] : 'Tenaga Medis Terkait'}</strong>
-                </span>
-              )}
-            </div>
+              </p>
+            )}
           </div>
         </div>
 
-        {/* Kolom Kanan: Status Tagihan, Quick Add, & Tombol Toggle Accordion */}
-        <div className="flex items-center justify-between md:justify-end gap-2.5 shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-[#EADFD5]">
+        {/* Prioritas 3 & Aksi Utama: Status Pembayaran, "+ Sesi Lanjutan", & Toggle Detail */}
+        <div className="flex flex-wrap items-center justify-between md:justify-end gap-2.5 shrink-0 pt-2.5 md:pt-0 border-t md:border-t-0 border-[#EADFD5]">
           {hasPendingPayment ? (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
-              <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
-              Ada Tagihan Pending
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-orange-50 text-orange-700 border border-orange-200">
+              <span className="w-2 h-2 rounded-full bg-orange-500"></span>
+              Belum Lunas
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
               <CheckIcon className="w-3.5 h-3.5 text-emerald-600" />
-              Semua Sesi Lunas
+              Lunas
             </span>
           )}
 
-          {/* Badge Insentif Terapis - hanya tampil untuk Terapis & Master jika layanan insentif dan pasien milik sendiri */}
-          {canViewPatientIdentity && (hasTherapistAccess || hasMasterAccess) && isIncentiveService && (
-            <span
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${
-                incentiveReady
-                  ? 'bg-emerald-100 text-emerald-800 border-emerald-400'
-                  : 'bg-amber-100 text-amber-800 border-amber-300'
-              }`}
-            >
-              {incentiveReady
-                ? `Syarat Insentif (Tgl 5)`
-                : `Progression: ${incentiveCount}/${THERAPIST_INCENTIVE_SESSION_THRESHOLD} Sesi`}
-            </span>
-          )}
-
-          {hasAdminAccess && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onQuickAddSession(patientGroup);
-              }}
-              title="Tambah Sesi Lanjutan untuk Pasien Ini"
-              className="px-3 py-1.5 bg-[#701A24]/10 hover:bg-[#701A24] text-[#701A24] hover:text-white rounded-xl text-xs font-semibold transition flex items-center gap-1 border border-[#701A24]/20"
-            >
-              <PlusIcon className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">+ Sesi Lanjutan</span>
-            </button>
-          )}
-
-          {/* Tombol Mandiri Terapis: Tambah Sesi untuk Pasien Binaan (Hanya jika berhak akses) */}
-          {/* isSimulatingRole: saat Master simulasi POV terapis, tombol dikunci (View-Only Mode) */}
-          {canViewPatientIdentity && hasTherapistAccess && isAssignedToThisTherapist && (
-            isSimulatingRole ? (
-              <span
-                className="px-3 py-1.5 bg-slate-100 text-slate-500 rounded-xl text-xs font-semibold border border-slate-200 flex items-center gap-1.5 cursor-not-allowed select-none"
-                title="Mode Simulasi: Aksi Tambah Sesi tidak tersedia saat Switch View aktif"
-              >
-                👁 View Only
-              </span>
-            ) : (
+          <div className="flex items-center gap-2">
+            {hasAdminAccess && (
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (onTherapistAddSession) onTherapistAddSession(patientGroup);
+                  onQuickAddSession(patientGroup);
                 }}
-                title="Tambah Sesi Terapi Mandiri untuk Pasien Ini"
-                className="px-3 py-1.5 bg-blue-600/10 hover:bg-blue-700 text-blue-700 hover:text-white rounded-xl text-xs font-semibold transition flex items-center gap-1.5 border border-blue-300/60 active:scale-95 shadow-2xs"
+                title="Tambah Sesi Lanjutan untuk Pasien Ini"
+                className="min-h-[44px] sm:min-h-[38px] px-3.5 py-2 bg-[#701A24] hover:bg-[#581524] text-white rounded-xl text-sm sm:text-xs font-semibold transition flex items-center gap-1.5 shadow-xs active:scale-95 cursor-pointer"
               >
-                <PlusIcon className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">+ Sesi Terapi</span>
+                <PlusIcon className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                <span>Sesi Lanjutan</span>
               </button>
-            )
-          )}
+            )}
 
-          <div className="w-8 h-8 rounded-xl bg-gray-100 flex items-center justify-center text-gray-600 group-hover:bg-[#701A24]/10 group-hover:text-[#701A24] transition">
-            {isOpen ? <ChevronUpIcon className="w-4 h-4" /> : <ChevronDownIcon className="w-4 h-4" />}
+            {/* Tombol Mandiri Terapis: Tambah Sesi Lanjutan untuk Pasien Binaan */}
+            {/* isSimulatingRole: saat Master simulasi POV terapis, tombol dikunci (View-Only Mode) */}
+            {!hasAdminAccess && hasTherapistAccess && isAssignedToThisTherapist && (
+              isSimulatingRole ? (
+                <span
+                  className="min-h-[44px] sm:min-h-[38px] px-3 py-2 bg-slate-100 text-slate-500 rounded-xl text-sm sm:text-xs font-semibold border border-slate-200 flex items-center gap-1.5 cursor-not-allowed select-none"
+                  title="Mode Simulasi: Aksi Tambah Sesi tidak tersedia saat Switch View aktif"
+                >
+                  👁 View Only
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (onTherapistAddSession) onTherapistAddSession(patientGroup);
+                  }}
+                  title="Tambah Sesi Lanjutan untuk Pasien Ini"
+                  className="min-h-[44px] sm:min-h-[38px] px-3.5 py-2 bg-[#701A24] hover:bg-[#581524] text-white rounded-xl text-sm sm:text-xs font-semibold transition flex items-center gap-1.5 shadow-xs active:scale-95 cursor-pointer"
+                >
+                  <PlusIcon className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                  <span>Sesi Lanjutan</span>
+                </button>
+              )
+            )}
+
+            <div className="w-11 h-11 sm:w-8 sm:h-8 rounded-xl bg-gray-100 flex items-center justify-center text-gray-600 transition shrink-0">
+              {isOpen ? <ChevronUpIcon className="w-5 h-5 sm:w-4 sm:h-4" /> : <ChevronDownIcon className="w-5 h-5 sm:w-4 sm:h-4" />}
+            </div>
           </div>
         </div>
       </div>
 
-      {/* ISI ACCORDION: DETAIL RIWAYAT SESI PASIEN */}
+      {/* ISI ACCORDION: RINGKASAN BADGE & DETAIL RIWAYAT SESI PASIEN */}
       {isOpen && (
         <div className="border-t border-[#EADFD5] bg-[#FAF8F5]/60 p-4 sm:p-6 space-y-4 animate-fade-up">
-          <div className="flex items-center justify-between">
+          {/* Info Tambahan Pasien (Usia, Telepon, PJ, Jumlah Kunjungan, Progres Insentif) */}
+          <div className="flex flex-wrap items-center gap-2 pb-3 border-b border-[#EADFD5]/80">
+            <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#701A24] text-white shadow-xs">
+              {totalSessions} Sesi Kunjungan
+            </span>
+            <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white text-slate-700 border border-slate-200">
+              {age ? `${age} Tahun` : 'Usia -'}
+            </span>
+            {phone && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded-full bg-white text-slate-600 border border-slate-200">
+                <PhoneIcon className="w-3 h-3 text-gray-400" />
+                {phone}
+              </span>
+            )}
+            {latestSession?.doctor_name && (
+              <span className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white text-gray-600 border border-slate-200">
+                PJ: <strong className="text-gray-800">{latestSession.doctor_name.split(',')[0]}</strong>
+              </span>
+            )}
+            {(hasTherapistAccess || hasMasterAccess) && isIncentiveService && (
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                  incentiveReady
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-orange-50 text-orange-700 border-orange-200'
+                }`}
+              >
+                {incentiveReady
+                  ? `Syarat Insentif (Tgl 5)`
+                  : `Progres: ${incentiveCount}/${THERAPIST_INCENTIVE_SESSION_THRESHOLD} Sesi`}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h5 className="font-serif font-bold text-xs uppercase tracking-wider text-[#701A24]">
               Riwayat Kunjungan & Detail Sesi ({sessions.length} Sesi Terjadwal)
             </h5>
             <span className="text-[11px] text-gray-500">
-              Klik aksi di samping setiap sesi untuk kelola data & rekam medis
+              Klik aksi di setiap sesi untuk kelola data & rekam medis
             </span>
           </div>
 
@@ -329,12 +332,12 @@ export default function PatientAccordionRow({
                         <span className="px-2.5 py-0.5 rounded-lg font-bold text-xs bg-[#701A24] text-white">
                           Kunjungan Ke-{item.visit_number || (idx + 1)}
                         </span>
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md uppercase tracking-wider ${
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md uppercase tracking-wider border ${
                           (isPaid || (isSubsequentBlockSession && itemTotalPrice === 0))
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-amber-100 text-amber-800'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-orange-50 text-orange-700 border-orange-200'
                         }`}>
-                          {isPaid ? 'Lunas' : (isSubsequentBlockSession && itemTotalPrice === 0 ? 'Lunas (Paket Blok)' : 'Pending')}
+                          {isPaid ? 'Lunas' : (isSubsequentBlockSession && itemTotalPrice === 0 ? 'Lunas (Paket Blok)' : 'Belum Lunas')}
                         </span>
                       </div>
 
