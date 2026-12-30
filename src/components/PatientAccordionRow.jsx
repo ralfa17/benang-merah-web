@@ -19,6 +19,9 @@ import {
 import { formatRupiah, formatDate, parseAppointmentNotes, getAdminByPeriod } from '../lib/helpers';
 import { LIST_PSIKOLOG, THERAPIST_INCENTIVE_SERVICES, THERAPIST_INCENTIVE_SESSION_THRESHOLD } from '../lib/constants';
 import { exportPsychologistReportDocx, exportTherapistProgressDocx } from '../lib/docxExport';
+import PatientIntakeSection from './PatientIntakeSection';
+import PatientHppFolder from './PatientHppFolder';
+import { computePatientBlockSummary } from '../lib/blocks';
 
 export default function PatientAccordionRow({
   patientGroup,
@@ -41,7 +44,12 @@ export default function PatientAccordionRow({
   onDeleteSession,
   onQuickAddSession,
   onTherapistAddSession,
-  onTherapistEditSchedule
+  onTherapistEditSchedule,
+  intakeData = null,
+  onIntakeSaved,
+  currentUserId = null,
+  patientBlocks = [],
+  onStartNewBlock
 }) {
 
   const [localIsOpen, setLocalIsOpen] = useState(isOpenDefault);
@@ -107,6 +115,21 @@ export default function PatientAccordionRow({
     return null;
   }
 
+  // Ringkasan blok layanan Direct Terapis (mendukung data lama sebagai Blok 1 implisit)
+  const blockSummary = computePatientBlockSummary(sessions, patientBlocks);
+  const activeBlockSessionsCount = blockSummary.currentBlock
+    ? blockSummary.currentBlock.completedSessions
+    : 0;
+  const activeBlockTargetSessions = blockSummary.currentBlock
+    ? blockSummary.currentBlock.targetSessions
+    : THERAPIST_INCENTIVE_SESSION_THRESHOLD;
+  const canClickStartNextBlock = Boolean(
+    blockSummary.isDirectPatient &&
+    blockSummary.canStartNextBlock &&
+    onStartNewBlock &&
+    (hasAdminAccess || (!isSimulatingRole && hasTherapistAccess && isAssignedToThisTherapist))
+  );
+
   // Incentive Session Indicator (hanya untuk Terapis & Master)
   const incentiveSessions = sessions.filter(s => {
     const st = (s.service_type || s.category || '').toLowerCase();
@@ -115,8 +138,12 @@ export default function PatientAccordionRow({
     );
   });
   const isIncentiveService = incentiveSessions.length > 0;
-  const incentiveCount = incentiveSessions.length;
-  const incentiveReady = incentiveCount >= THERAPIST_INCENTIVE_SESSION_THRESHOLD;
+  const incentiveCount = blockSummary.isDirectPatient && blockSummary.currentBlock
+    ? activeBlockSessionsCount
+    : incentiveSessions.length;
+  const incentiveReady = blockSummary.isDirectPatient && blockSummary.currentBlock
+    ? activeBlockSessionsCount >= activeBlockTargetSessions
+    : incentiveCount >= THERAPIST_INCENTIVE_SESSION_THRESHOLD;
 
   // Prioritas jadwal: cari sesi mendatang terdekat (>= hari ini), atau fallback ke sesi terakhir
   const now = new Date();
@@ -254,10 +281,93 @@ export default function PatientAccordionRow({
               >
                 {incentiveReady
                   ? `Syarat Insentif (Tgl 5)`
-                  : `Progres: ${incentiveCount}/${THERAPIST_INCENTIVE_SESSION_THRESHOLD} Sesi`}
+                  : `Progres: ${incentiveCount}/${activeBlockTargetSessions} Sesi`}
               </span>
             )}
           </div>
+
+          {/* RIWAYAT BLOK LAYANAN DIRECT TERAPIS & TOMBOL MULAI BLOK BARU */}
+          {blockSummary.isDirectPatient && (
+            <div className="bg-white rounded-2xl border border-[#EADFD5] p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div>
+                  <h6 className="font-bold text-xs text-[#701A24] uppercase tracking-wider">
+                    Riwayat Blok Layanan Terapi
+                  </h6>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    Pasien tetap sama — blok baru melanjutkan riwayat tanpa membuat ulang data pasien.
+                  </p>
+                </div>
+
+                {canClickStartNextBlock && (
+                  <button
+                    type="button"
+                    onClick={() => onStartNewBlock(patientGroup, blockSummary.currentBlock, blockSummary.nextBlockNumber)}
+                    className="w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 py-2 bg-[#701A24] hover:bg-[#581524] text-white text-sm sm:text-xs font-bold rounded-xl shadow-xs transition flex items-center justify-center gap-1.5 active:scale-95 cursor-pointer"
+                  >
+                    <PlusIcon className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                    <span>Mulai Blok {blockSummary.nextBlockNumber}</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {blockSummary.blocks.map((blk) => {
+                  const isDone = blk.status === 'completed';
+                  return (
+                    <span
+                      key={blk.blockNumber}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border ${
+                        isDone
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-orange-50 text-orange-700 border-orange-200'
+                      }`}
+                    >
+                      <span>
+                        Blok {blk.blockNumber}: {isDone ? 'Selesai' : 'Berjalan'}
+                      </span>
+                      <span className="font-semibold opacity-80">
+                        ({blk.completedSessions}/{blk.targetSessions} sesi)
+                      </span>
+                    </span>
+                  );
+                })}
+              </div>
+
+              {!blockSummary.canStartNextBlock && blockSummary.currentBlock && (
+                <p className="text-[11px] text-gray-500">
+                  Tombol <strong>Mulai Blok {blockSummary.nextBlockNumber}</strong> akan muncul otomatis setelah Blok {blockSummary.currentBlock.blockNumber} mencapai {blockSummary.currentBlock.targetSessions}/{blockSummary.currentBlock.targetSessions} sesi.
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Info Tambahan Pasien (Opsi B: Sumber info & pasien lama) — KHUSUS Admin, Master, Psikolog */}
+          {(hasMasterAccess || hasAdminAccess || hasPsychologistAccess) && (
+            <>
+              <PatientIntakeSection
+                patientKey={patientGroup.patientKey}
+                patientName={patientName}
+                intakeData={intakeData}
+                canView={Boolean(hasMasterAccess || hasAdminAccess || hasPsychologistAccess)}
+                canInsert={Boolean(hasMasterAccess || hasAdminAccess || hasPsychologistAccess)}
+                canEdit={Boolean(hasMasterAccess || hasAdminAccess)}
+                currentUserId={currentUserId}
+                onSaved={onIntakeSaved}
+              />
+
+              {/* Folder HPP (Hasil Pemeriksaan Psikologi) — KHUSUS Admin, Master, Psikolog */}
+              <PatientHppFolder
+                patientKey={patientGroup.patientKey}
+                patientName={patientName}
+                canView={Boolean(hasMasterAccess || hasAdminAccess || hasPsychologistAccess)}
+                canUpload={Boolean(hasMasterAccess || hasAdminAccess || hasPsychologistAccess)}
+                canManage={Boolean(hasMasterAccess || hasAdminAccess)}
+                currentUserId={currentUserId}
+                currentUserName={userName}
+              />
+            </>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h5 className="font-serif font-bold text-xs uppercase tracking-wider text-[#701A24]">
@@ -299,16 +409,22 @@ export default function PatientAccordionRow({
               const itemAdminFee = Number(item.admin_fee ?? 0);
               const itemTotalPrice = Number(item.price ?? 0);
 
-              // Deteksi layanan paket per blok (8 sesi) & skema penagihan
+              // Deteksi layanan paket per blok & skema penagihan (prioritaskan metadata blok resmi jika ada)
+              const sessionBlockInfo = item.id ? blockSummary.sessionBlockMetaById[item.id] : null;
+              const matchedBlockObj = sessionBlockInfo
+                ? blockSummary.blocks.find((b) => b.blockNumber === sessionBlockInfo.blockNumber)
+                : null;
+              const targetPerBlock = sessionBlockInfo?.targetSessions || THERAPIST_INCENTIVE_SESSION_THRESHOLD;
+
               const isBlockService = THERAPIST_INCENTIVE_SERVICES.some((svc) =>
                 (item.service_type || item.category || '').toLowerCase().includes(svc.toLowerCase())
-              );
-              const sessionInBlock = ((Number(item.visit_number || 1) - 1) % 8) + 1;
-              const blockScheme = meta.blockPaymentScheme || 'start';
+              ) || Boolean(item.block_id);
+              const sessionInBlock = sessionBlockInfo?.sessionInBlock || (((Number(item.visit_number || 1) - 1) % targetPerBlock) + 1);
+              const blockScheme = matchedBlockObj?.paymentScheme || meta.blockPaymentScheme || 'start';
 
-              // Sesi nol-biaya: Bayar di Akhir sesi 1-7, atau Bayar di Awal sesi 2-8
+              // Sesi nol-biaya: Bayar di Akhir sesi 1..(target-1), atau Bayar di Awal sesi 2..target
               const isZeroCostBlock = isBlockService && (
-                (blockScheme === 'end' && sessionInBlock < 8) ||
+                (blockScheme === 'end' && sessionInBlock < targetPerBlock) ||
                 (blockScheme === 'start' && sessionInBlock > 1) ||
                 (isBlockService && itemTotalPrice === 0 && itemAdminFee === 0)
               );
@@ -328,10 +444,15 @@ export default function PatientAccordionRow({
                     
                     {/* Kolom 1: Nomor Kunjungan, Tanggal, Jam */}
                     <div className="lg:col-span-3 space-y-1.5">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="px-2.5 py-0.5 rounded-lg font-bold text-xs bg-[#701A24] text-white">
                           Kunjungan Ke-{item.visit_number || (idx + 1)}
                         </span>
+                        {sessionBlockInfo && (
+                          <span className="px-2 py-0.5 rounded-md font-bold text-[10px] bg-[#F5EBE6] text-[#701A24] border border-[#E8D5CE]">
+                            Blok {sessionBlockInfo.blockNumber} · {sessionBlockInfo.sessionInBlock}/{sessionBlockInfo.targetSessions}
+                          </span>
+                        )}
                         <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md uppercase tracking-wider border ${
                           (isPaid || (isSubsequentBlockSession && itemTotalPrice === 0))
                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200'

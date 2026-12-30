@@ -89,6 +89,16 @@ export const ADMIN_HANDLERS = [
 // MASTER METODE PEMBAYARAN RESMI
 export const PAYMENT_METHODS = ['QRIS', 'Transfer BCA', 'Cash / Tunai'];
 
+// OPSI SUMBER INFORMASI PASIEN (FITUR B - disimpan terpisah di tabel patient_intake)
+export const PATIENT_SOURCE_OPTIONS = [
+  { value: 'instagram', label: 'Instagram' },
+  { value: 'tiktok', label: 'TikTok' },
+  { value: 'teman_keluarga', label: 'Teman/Keluarga' },
+  { value: 'rujukan', label: 'Rujukan sekolah/dokter/institusi' },
+  { value: 'google', label: 'Pencarian Google' },
+  { value: 'lainnya', label: 'Lainnya' }
+];
+
 // MASTER DATA PSIKOLOG
 export const LIST_PSIKOLOG = [
   {

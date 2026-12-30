@@ -14,6 +14,8 @@ import AdminShiftReport from './components/AdminShiftReport';
 import MonthlyRekapModal from './components/MonthlyRekapModal';
 import PsychologistMonthlySummaryCard from './components/PsychologistMonthlySummaryCard';
 import InstallPrompt from './components/InstallPrompt';
+import StartNewBlockModal from './components/StartNewBlockModal';
+import { computePatientBlockSummary } from './lib/blocks';
 import {
   DownloadIcon,
   StethoscopeIcon,
@@ -122,6 +124,16 @@ export default function App() {
   // 3. STATE DATA APPOINTMENTS & TERAPIS DARI SUPABASE
   // ============================================================
   const [appointmentsList, setAppointmentsList] = useState([]);
+  const [patientIntakesMap, setPatientIntakesMap] = useState({});
+  const [therapyBlocksMap, setTherapyBlocksMap] = useState({});
+  const [startBlockModal, setStartBlockModal] = useState({
+    open: false,
+    patientGroup: null,
+    previousBlock: null,
+    nextBlockNumber: 2
+  });
+  const [savingNewBlock, setSavingNewBlock] = useState(false);
+  const [startBlockError, setStartBlockError] = useState('');
   const [activeTherapistList, setActiveTherapistList] = useState([]);
   const [loadingAppts, setLoadingAppts] = useState(false);
   const [voucherUsedCount, setVoucherUsedCount] = useState(0);
@@ -162,7 +174,11 @@ export default function App() {
     includePsychologicalReport: false,
     blockPaymentScheme: 'start', // 'start' (Bayar di Awal) | 'end' (Bayar di Akhir)
     voucherInput: '',
-    discountApplied: 0
+    discountApplied: 0,
+    sourceChannel: '',
+    sourceOther: '',
+    isReturningPatient: '',
+    previousPsychologist: LIST_PSIKOLOG[0]?.label || ''
   });
 
   const [submitting, setSubmitting] = useState(false);
@@ -256,10 +272,65 @@ export default function App() {
   const hasMasterAccess = isRealMaster && !simulationPersona;
   const { hasAdminAccess, hasTherapistAccess, hasPsychologistAccess } =
     accessFromRole(activeRole);
+  const canViewIntakeAndHpp = Boolean(hasMasterAccess || hasAdminAccess || hasPsychologistAccess);
 
   // ============================================================
   // 8. SUPABASE DATA FETCHING
   // ============================================================
+  const fetchPatientIntakes = useCallback(async () => {
+    if (!canViewIntakeAndHpp) {
+      setPatientIntakesMap({});
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from('patient_intake')
+        .select('*');
+      if (error) {
+        // Jika tabel belum dimigrasi atau akses ditolak, gagal secara senyap tanpa merusak dashboard
+        setPatientIntakesMap({});
+        return;
+      }
+      const nextMap = {};
+      (data || []).forEach((row) => {
+        if (row.patient_key) nextMap[row.patient_key] = row;
+      });
+      setPatientIntakesMap(nextMap);
+    } catch {
+      setPatientIntakesMap({});
+    }
+  }, [canViewIntakeAndHpp]);
+
+  const handleIntakeSaved = useCallback((patientKey, savedRow) => {
+    setPatientIntakesMap((prev) => ({
+      ...prev,
+      [patientKey]: savedRow
+    }));
+    setToastMessage('Informasi tambahan pasien berhasil disimpan!');
+  }, []);
+
+  const fetchTherapyBlocks = useCallback(async () => {
+    try {
+      const { data, error } = await supabase
+        .from('therapy_blocks')
+        .select('*')
+        .order('block_number', { ascending: true });
+      if (error) {
+        // Jika tabel belum dimigrasi, biarkan kosong agar fallback Blok 1 implisit bekerja
+        setTherapyBlocksMap({});
+        return;
+      }
+      const nextMap = {};
+      (data || []).forEach((row) => {
+        if (!row.patient_key) return;
+        if (!nextMap[row.patient_key]) nextMap[row.patient_key] = [];
+        nextMap[row.patient_key].push(row);
+      });
+      setTherapyBlocksMap(nextMap);
+    } catch {
+      setTherapyBlocksMap({});
+    }
+  }, []);
   const fetchVoucherUsage = useCallback(async () => {
     try {
       const { data, error } = await supabase
@@ -426,8 +497,13 @@ export default function App() {
     if (session && !teamAccessDenied) {
       fetchAppointments();
       fetchVoucherUsage();
+      fetchPatientIntakes();
+      fetchTherapyBlocks();
+    } else {
+      setPatientIntakesMap({});
+      setTherapyBlocksMap({});
     }
-  }, [session, teamAccessDenied, fetchAppointments, fetchVoucherUsage]);
+  }, [session, teamAccessDenied, fetchAppointments, fetchVoucherUsage, fetchPatientIntakes, fetchTherapyBlocks]);
 
   // ============================================================
   // 9. KONTROL MASTER BACKUP DATABASE (.JSON)
@@ -558,8 +634,67 @@ export default function App() {
 
       if (error) throw error;
 
-      setBookingMsg('Pendaftaran pasien berhasil disimpan!');
-      setToastMessage('Pendaftaran pasien berhasil disimpan!');
+      // Simpan Opsi B ke tabel terpisah public.patient_intake (bukan di appointments!)
+      const hasIntakeInput = Boolean(
+        formData.sourceChannel ||
+        formData.isReturningPatient === 'yes' ||
+        formData.isReturningPatient === 'no'
+      );
+      if (hasIntakeInput && canViewIntakeAndHpp) {
+        const pKey = normalizePatientName(formData.patientName);
+        if (pKey) {
+          const intakePayload = {
+            patient_key: pKey,
+            patient_name: formData.patientName.trim(),
+            source_channel: formData.sourceChannel || null,
+            source_other: formData.sourceChannel === 'lainnya' ? (formData.sourceOther.trim() || null) : null,
+            is_returning_patient:
+              formData.isReturningPatient === 'yes'
+                ? true
+                : formData.isReturningPatient === 'no'
+                ? false
+                : null,
+            previous_psychologist:
+              formData.isReturningPatient === 'yes'
+                ? (formData.previousPsychologist || null)
+                : null,
+            updated_by: session?.user?.id || null
+          };
+          const existingIntake = patientIntakesMap[pKey];
+          const intakeQuery = existingIntake
+            ? supabase
+                .from('patient_intake')
+                .update({
+                  patient_name: intakePayload.patient_name,
+                  source_channel: intakePayload.source_channel,
+                  source_other: intakePayload.source_other,
+                  is_returning_patient: intakePayload.is_returning_patient,
+                  previous_psychologist: intakePayload.previous_psychologist,
+                  updated_by: intakePayload.updated_by
+                })
+                .eq('patient_key', pKey)
+                .select()
+                .single()
+            : supabase
+                .from('patient_intake')
+                .insert([intakePayload])
+                .select()
+                .single();
+          const { data: savedIntake, error: intakeErr } = await intakeQuery;
+          if (!intakeErr && savedIntake) {
+            setPatientIntakesMap((prev) => ({ ...prev, [pKey]: savedIntake }));
+            setBookingMsg('Pendaftaran pasien berhasil disimpan!');
+            setToastMessage('Pendaftaran pasien berhasil disimpan!');
+          } else {
+            setBookingMsg('Pendaftaran tersimpan, namun Info Tambahan Pasien gagal disimpan (pastikan migrasi SQL Fase 1 sudah dijalankan).');
+            setToastMessage('Pendaftaran tersimpan; Info Tambahan Pasien belum tersimpan.');
+          }
+        }
+      } else {
+        setBookingMsg('Pendaftaran pasien berhasil disimpan!');
+        setToastMessage('Pendaftaran pasien berhasil disimpan!');
+      }
+
       setMobileFormOpen(false);
       fetchAppointments();
       fetchVoucherUsage();
@@ -581,7 +716,11 @@ export default function App() {
         includePsychologicalReport: false,
         blockPaymentScheme: 'start',
         voucherInput: '',
-        discountApplied: 0
+        discountApplied: 0,
+        sourceChannel: '',
+        sourceOther: '',
+        isReturningPatient: '',
+        previousPsychologist: LIST_PSIKOLOG[0]?.label || ''
       }));
       setVoucherMsg('');
     } catch (err) {
@@ -641,47 +780,92 @@ export default function App() {
       const pg = therapistSessionData.patientGroup;
       const nextVisit = pg.totalSessions + 1;
       const latest = pg.latestSession;
+      const pKey = pg.patientKey || normalizePatientName(pg.patientName);
+      const blockSummary = computePatientBlockSummary(pg.sessions || [], therapyBlocksMap[pKey] || []);
+      const activeBlock = blockSummary.currentBlock;
+      const hasOfficialActiveBlock = Boolean(activeBlock && activeBlock.id && activeBlock.status !== 'completed');
 
-      // Deteksi apakah layanan termasuk paket blok 8 pertemuan
-      const isBlockPackage = THERAPIST_INCENTIVE_SERVICES.some((svc) =>
+      // Deteksi apakah layanan termasuk paket blok (prioritaskan blok resmi jika ada)
+      const isBlockPackage = hasOfficialActiveBlock || THERAPIST_INCENTIVE_SERVICES.some((svc) =>
         therapistSessionData.serviceType.toLowerCase().includes(svc.toLowerCase())
       );
-      const sessionInBlock = ((nextVisit - 1) % 8) + 1;
-      const isSubsequentInBlock = isBlockPackage && sessionInBlock > 1;
+      const targetPerBlock = hasOfficialActiveBlock ? activeBlock.targetSessions : 8;
+      const sessionInBlock = hasOfficialActiveBlock
+        ? activeBlock.completedSessions + 1
+        : (((nextVisit - 1) % targetPerBlock) + 1);
+      const blockScheme = hasOfficialActiveBlock ? activeBlock.paymentScheme : 'start';
+
+      const isZeroCostInBlock = isBlockPackage && (
+        (blockScheme === 'end' && sessionInBlock < targetPerBlock) ||
+        (blockScheme === 'start' && sessionInBlock > 1)
+      );
 
       // Harga dasar layanan terapis
       let calculatedPrice = 0;
+      let calculatedAdminFee = 0;
       let sessionStatus = 'dirujuk_terapis';
 
-      if (isSubsequentInBlock) {
+      if (hasOfficialActiveBlock) {
+        if (isZeroCostInBlock) {
+          calculatedPrice = 0;
+          calculatedAdminFee = 0;
+          sessionStatus = blockScheme === 'start' ? 'lunas' : 'dirujuk_terapis';
+        } else {
+          calculatedPrice = Number(activeBlock.blockPrice || 0) + Number(activeBlock.adminFee || 0);
+          calculatedAdminFee = Number(activeBlock.adminFee || 0);
+        }
+      } else if (isZeroCostInBlock) {
         calculatedPrice = 0;
         sessionStatus = 'lunas'; // Sesi lanjutan dalam paket blok otomatis berstatus lunas
       } else {
         calculatedPrice = SERVICE_PRICES[therapistSessionData.serviceType] || Number(latest?.price || 150000);
       }
 
-      const therapistLogNote = `[SESI MANDIRI TERAPIS]\nDitambahkan mandiri oleh: ${activeName}\nLayanan: ${therapistSessionData.serviceType}\nCatatan: ${therapistSessionData.notes || 'Sesi lanjutan terapi'}${isSubsequentInBlock ? ` (Termasuk Paket Blok 8 Pertemuan - Sesi #${sessionInBlock}/8)` : ''}`;
+      const blockTag = hasOfficialActiveBlock
+        ? ` [Blok ${activeBlock.blockNumber} - Sesi ${sessionInBlock}/${targetPerBlock}]`
+        : (isZeroCostInBlock ? ` (Termasuk Paket Blok ${targetPerBlock} Pertemuan - Sesi #${sessionInBlock}/${targetPerBlock})` : '');
 
-      const { error } = await supabase.from('appointments').insert([
-        {
-          patient_name: pg.patientName,
-          doctor_name: latest?.doctor_name || 'Layanan Langsung Terapis',
-          assigned_to: latest?.doctor_name || 'Layanan Langsung Terapis',
-          assigned_terapis: activeName,
-          booking_date: therapistSessionData.bookingDate,
-          booking_time: therapistSessionData.bookingTime || 'Sesuai Janji',
-          status: sessionStatus,
-          service_type: therapistSessionData.serviceType,
-          category: therapistSessionData.serviceType,
-          notes: therapistLogNote,
-          age: parseInt(pg.age, 10) || 0,
-          visit_number: nextVisit,
-          price: calculatedPrice,
-          admin_fee: 0 // Biaya admin tidak ditagihkan lagi pada sesi lanjutan mandiri terapis
-        }
-      ]);
+      const therapistLogNote = `[SESI MANDIRI TERAPIS]\nDitambahkan mandiri oleh: ${activeName}\nLayanan: ${therapistSessionData.serviceType}\nCatatan: ${therapistSessionData.notes || 'Sesi lanjutan terapi'}${blockTag}`;
+
+      const insertRow = {
+        patient_name: pg.patientName,
+        doctor_name: latest?.doctor_name || 'Layanan Langsung Terapis',
+        assigned_to: latest?.doctor_name || 'Layanan Langsung Terapis',
+        assigned_terapis: activeName,
+        booking_date: therapistSessionData.bookingDate,
+        booking_time: therapistSessionData.bookingTime || 'Sesuai Janji',
+        status: sessionStatus,
+        service_type: therapistSessionData.serviceType,
+        category: therapistSessionData.serviceType,
+        notes: therapistLogNote,
+        age: parseInt(pg.age, 10) || 0,
+        visit_number: nextVisit,
+        price: calculatedPrice,
+        admin_fee: calculatedAdminFee
+      };
+
+      // Hanya kirim kolom block_* jika blok resmi sudah ada di DB (kompatibel DB lama)
+      if (hasOfficialActiveBlock) {
+        insertRow.block_id = activeBlock.id;
+        insertRow.block_number = activeBlock.blockNumber;
+        insertRow.session_in_block = sessionInBlock;
+      }
+
+      const { error } = await supabase.from('appointments').insert([insertRow]);
 
       if (error) throw error;
+
+      // Jika blok resmi mencapai target sesi, tandai selesai di therapy_blocks
+      if (hasOfficialActiveBlock && sessionInBlock >= targetPerBlock) {
+        await supabase
+          .from('therapy_blocks')
+          .update({
+            status: 'completed',
+            completed_at: therapistSessionData.bookingDate || new Date().toISOString().slice(0, 10)
+          })
+          .eq('id', activeBlock.id);
+        fetchTherapyBlocks();
+      }
 
       alert(`Sesi ke-${nextVisit} untuk pasien ${pg.patientName} berhasil ditambahkan oleh Terapis ${activeName.split(' ')[0]}!`);
       setShowTherapistSessionForm(false);
@@ -696,6 +880,158 @@ export default function App() {
       alert(`Gagal menambahkan sesi terapi: ${err.message}`);
     } finally {
       setSavingTherapistSession(false);
+    }
+  };
+
+  // ============================================================
+  // HANDLERS BLOK BARU DIRECT TERAPIS (BLOK 2, BLOK 3, DST.)
+  // ============================================================
+  const handleOpenStartNewBlock = (patientGroup, previousBlock, nextBlockNumber) => {
+    setStartBlockError('');
+    setStartBlockModal({
+      open: true,
+      patientGroup,
+      previousBlock,
+      nextBlockNumber
+    });
+  };
+
+  const handleConfirmStartNewBlock = async ({
+    patientGroup,
+    previousBlock,
+    nextBlockNumber,
+    serviceType,
+    assignedTherapist,
+    targetSessions,
+    paymentScheme,
+    blockPrice,
+    adminFee,
+    bookingDate,
+    bookingTime,
+    handleBy,
+    paymentMethod
+  }) => {
+    setSavingNewBlock(true);
+    setStartBlockError('');
+    try {
+      const pKey = patientGroup.patientKey || normalizePatientName(patientGroup.patientName);
+      const todayStr = new Date().toISOString().slice(0, 10);
+
+      // 1. Pastikan blok sebelumnya tercatat sebagai 'completed' di therapy_blocks
+      //    (tanpa mengubah/menghapus baris lama di public.appointments!)
+      if (previousBlock?.id) {
+        const { error: closeErr } = await supabase
+          .from('therapy_blocks')
+          .update({ status: 'completed', completed_at: todayStr })
+          .eq('id', previousBlock.id);
+        if (closeErr) throw closeErr;
+      } else if (previousBlock?.isLegacyImplicit) {
+        const prevCompletedDate =
+          previousBlock.sessions?.[previousBlock.sessions.length - 1]?.booking_date || todayStr;
+        const { error: legacyErr } = await supabase
+          .from('therapy_blocks')
+          .insert([
+            {
+              patient_key: pKey,
+              patient_name: patientGroup.patientName,
+              service_type: previousBlock.serviceType || serviceType,
+              block_number: previousBlock.blockNumber || 1,
+              target_sessions: previousBlock.targetSessions || 8,
+              assigned_terapis: previousBlock.assignedTherapist || assignedTherapist,
+              payment_scheme: previousBlock.paymentScheme || 'start',
+              block_price: Number(previousBlock.blockPrice || 0),
+              admin_fee: Number(previousBlock.adminFee || 0),
+              status: 'completed',
+              started_at: previousBlock.startedAt || prevCompletedDate,
+              completed_at: prevCompletedDate,
+              created_by: session?.user?.id || null
+            }
+          ]);
+        if (legacyErr && legacyErr.code !== '23505') throw legacyErr;
+      }
+
+      // 2. Buat baris blok baru di public.therapy_blocks
+      const { data: newBlock, error: newBlockErr } = await supabase
+        .from('therapy_blocks')
+        .insert([
+          {
+            patient_key: pKey,
+            patient_name: patientGroup.patientName,
+            service_type: serviceType,
+            block_number: nextBlockNumber,
+            target_sessions: targetSessions,
+            assigned_terapis: assignedTherapist,
+            payment_scheme: paymentScheme,
+            block_price: Number(blockPrice || 0),
+            admin_fee: Number(adminFee || 0),
+            status: 'active',
+            started_at: bookingDate,
+            created_by: session?.user?.id || null
+          }
+        ])
+        .select('*')
+        .single();
+      if (newBlockErr) throw newBlockErr;
+
+      // 3. Tambahkan Sesi ke-1 dari blok baru pada pasien yang SAMA
+      const nextVisitNumber = Number(patientGroup.totalSessions || 0) + 1;
+      const isPayAtEnd = paymentScheme === 'end';
+      const firstAdminFee = isPayAtEnd ? 0 : Number(adminFee || 0);
+      const firstTotalPrice = isPayAtEnd ? 0 : Number(blockPrice || 0) + firstAdminFee;
+
+      const baseNote = buildAppointmentNotes({
+        patientName: patientGroup.patientName,
+        patientPhone: patientGroup.phone || '-',
+        handleBy: handleBy || getAdminByPeriod(bookingDate),
+        paymentMethod: paymentMethod || PAYMENT_METHODS[0],
+        blockPaymentScheme: paymentScheme,
+        isDirect: true,
+        directMethod: serviceType
+      });
+      const finalNote = `${baseNote} [Blok ${nextBlockNumber} - Sesi 1/${targetSessions}]`;
+
+      const { error: apptErr } = await supabase.from('appointments').insert([
+        {
+          patient_name: patientGroup.patientName,
+          doctor_name: 'Layanan Langsung Terapis',
+          assigned_to: 'Layanan Langsung Terapis',
+          assigned_terapis: assignedTherapist,
+          booking_date: bookingDate,
+          booking_time: bookingTime || '09:00 WIB',
+          status: 'dirujuk_terapis',
+          service_type: serviceType,
+          category: serviceType,
+          notes: finalNote,
+          age: parseInt(patientGroup.age, 10) || 0,
+          visit_number: nextVisitNumber,
+          price: firstTotalPrice,
+          admin_fee: firstAdminFee,
+          block_id: newBlock.id,
+          block_number: nextBlockNumber,
+          session_in_block: 1
+        }
+      ]);
+      if (apptErr) throw apptErr;
+
+      setStartBlockModal({ open: false, patientGroup: null, previousBlock: null, nextBlockNumber: 2 });
+      setToastMessage(`Blok ${nextBlockNumber} untuk ${patientGroup.patientName} berhasil dimulai!`);
+      if (pKey) {
+        setExpandedPatientKeys((prev) => new Set([...prev, pKey]));
+      }
+      await Promise.all([fetchAppointments(), fetchTherapyBlocks()]);
+    } catch (err) {
+      const msg = String(err?.message || '').toLowerCase();
+      if (msg.includes('relation') && msg.includes('does not exist')) {
+        setStartBlockError('Tabel therapy_blocks belum tersedia. Pastikan migrasi SQL Fase 1 sudah dijalankan.');
+      } else if (msg.includes('column') && msg.includes('block_')) {
+        setStartBlockError('Kolom block_id/block_number pada appointments belum tersedia. Jalankan migrasi SQL Fase 1 terlebih dahulu.');
+      } else if (msg.includes('row-level security') || err?.code === '42501') {
+        setStartBlockError('Akses ditolak. Anda tidak memiliki izin untuk membuat blok baru.');
+      } else {
+        setStartBlockError(`Gagal memulai Blok ${nextBlockNumber}: ${err.message}`);
+      }
+    } finally {
+      setSavingNewBlock(false);
     }
   };
 
@@ -1899,6 +2235,11 @@ export default function App() {
                         onTherapistAddSession={handleTherapistAddSession}
                         onTherapistEditSchedule={handleTherapistEditSchedule}
                         onToggleStatus={handleMarkAsPaid}
+                        intakeData={canViewIntakeAndHpp ? (patientIntakesMap[group.patientKey] || null) : null}
+                        onIntakeSaved={handleIntakeSaved}
+                        currentUserId={session?.user?.id || null}
+                        patientBlocks={therapyBlocksMap[group.patientKey] || []}
+                        onStartNewBlock={handleOpenStartNewBlock}
                       />
                     ))}
                   </div>
@@ -2247,6 +2588,26 @@ export default function App() {
               </div>
             )}
           </>
+        )}
+
+        {/* MODAL MULAI BLOK BARU DIRECT TERAPIS (BLOK 2, BLOK 3, DST.) */}
+        {startBlockModal.open && startBlockModal.patientGroup && (
+          <StartNewBlockModal
+            patientGroup={startBlockModal.patientGroup}
+            previousBlock={startBlockModal.previousBlock}
+            nextBlockNumber={startBlockModal.nextBlockNumber}
+            activeTherapistList={activeTherapistList}
+            hasAdminAccess={hasAdminAccess}
+            saving={savingNewBlock}
+            errorMsg={startBlockError}
+            onClose={() => {
+              if (!savingNewBlock) {
+                setStartBlockModal({ open: false, patientGroup: null, previousBlock: null, nextBlockNumber: 2 });
+                setStartBlockError('');
+              }
+            }}
+            onConfirm={handleConfirmStartNewBlock}
+          />
         )}
 
         {/* TOAST KONFIRMASI SETELAH SIMPAN */}
