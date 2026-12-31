@@ -9,7 +9,7 @@ import {
   ClockIcon,
   CalendarIcon
 } from './icons';
-import { ADMIN_HANDLERS, PAYMENT_METHODS, LIST_PSIKOLOG, SERVICE_PRICES, THERAPIST_INCENTIVE_SERVICES, PSYCHOLOGICAL_REPORT_FEE } from '../lib/constants';
+import { ADMIN_HANDLERS, PAYMENT_METHODS, LIST_PSIKOLOG, SERVICE_PRICES, THERAPIST_INCENTIVE_SERVICES, PSYCHOLOGICAL_REPORT_FEE, PATIENT_SOURCE_OPTIONS } from '../lib/constants';
 import { formatRupiah, getAdminByPeriod } from '../lib/helpers';
 
 // Format angka menjadi string ribuan bertitik (contoh: 300000 -> "300.000")
@@ -31,7 +31,8 @@ export default function PatientForm({
   submitting,
   bookingMsg,
   activeTherapistList = [],
-  isMobileSheet = false
+  isMobileSheet = false,
+  canEditIntake = true
 }) {
   const {
     registrationType,
@@ -53,6 +54,10 @@ export default function PatientForm({
     overtimeFee = 0,
     includePsychologicalReport = false,
     blockPaymentScheme = 'start', // 'start' (Bayar di Awal) | 'end' (Bayar di Akhir)
+    sourceChannel = '',
+    sourceOther = '',
+    isReturningPatient = '',
+    previousPsychologist = LIST_PSIKOLOG[0]?.label || '',
   } = formData;
 
   const [fieldErrors, setFieldErrors] = useState({});
@@ -342,6 +347,77 @@ export default function PatientForm({
                 )}
               </div>
             </div>
+
+            {canEditIntake && (
+              <div className="pt-2.5 border-t border-[#EADFD5]/80 space-y-2.5">
+                <div>
+                  <label className="block font-medium text-gray-700 mb-1">
+                    Tahu Benang Merah dari mana <span className="text-[11px] text-gray-400 font-normal">(opsional)</span>
+                  </label>
+                  <select
+                    value={sourceChannel}
+                    onChange={(e) => handleChange('sourceChannel', e.target.value)}
+                    className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 border border-gray-200 rounded-lg outline-none focus:ring-2 focus:ring-[#701A24] bg-white"
+                  >
+                    <option value="">-- Pilih sumber --</option>
+                    {PATIENT_SOURCE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {sourceChannel === 'lainnya' && (
+                  <div>
+                    <label className="block font-medium text-gray-700 mb-1">
+                      Sebutkan sumber lainnya
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Contoh: Poster acara kampus"
+                      value={sourceOther}
+                      onChange={(e) => handleChange('sourceOther', e.target.value)}
+                      className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 border border-gray-200 rounded-lg outline-none focus:ring-2 focus:ring-[#701A24] bg-white"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block font-medium text-gray-700 mb-1">
+                    Pasien lama? <span className="text-[11px] text-gray-400 font-normal">(opsional)</span>
+                  </label>
+                  <select
+                    value={isReturningPatient}
+                    onChange={(e) => handleChange('isReturningPatient', e.target.value)}
+                    className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 border border-gray-200 rounded-lg outline-none focus:ring-2 focus:ring-[#701A24] bg-white"
+                  >
+                    <option value="">-- Belum dipilih --</option>
+                    <option value="no">Tidak (Pasien Baru)</option>
+                    <option value="yes">Ya (Pasien Lama)</option>
+                  </select>
+                </div>
+
+                {isReturningPatient === 'yes' && (
+                  <div>
+                    <label className="block font-medium text-gray-700 mb-1">
+                      Psikolog sebelumnya
+                    </label>
+                    <select
+                      value={previousPsychologist}
+                      onChange={(e) => handleChange('previousPsychologist', e.target.value)}
+                      className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 border border-gray-200 rounded-lg outline-none focus:ring-2 focus:ring-[#701A24] bg-white"
+                    >
+                      {LIST_PSIKOLOG.map((p) => (
+                        <option key={p.id} value={p.label}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* ============================================================== */}
