@@ -236,6 +236,27 @@ export default function PatientHppFolder({
     }
   };
 
+  const handlePreview = async (doc) => {
+  // tab dibuka duluan biar nggak diblok popup blocker
+  const tab = window.open('', '_blank');
+  if (tab) tab.opener = null;
+  setBusyId(doc.id);
+  setFeedback({ type: '', text: '' });
+  try {
+    const { data, error } = await supabase.storage
+      .from(BUCKET_NAME)
+      .createSignedUrl(doc.storage_path, SIGNED_URL_TTL_SECONDS);
+    if (error) throw error;
+    if (tab) tab.location.href = data.signedUrl;
+    else window.location.assign(data.signedUrl);
+  } catch (err) {
+    tab?.close();
+    setFeedback({ type: 'error', text: mapHppError(err, 'Gagal membuka dokumen.') });
+  } finally {
+    setBusyId(null);
+  }
+};
+
   const handleDownload = async (doc) => {
     setBusyId(doc.id);
     setFeedback({ type: '', text: '' });
@@ -483,6 +504,16 @@ export default function PatientHppFolder({
 
                 {!isEditing && (
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {doc.mime_type !== 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handlePreview(doc)}
+                      className="min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-xl bg-white hover:bg-stone-100 text-[#701A24] border border-[#EADFD5] text-sm sm:text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                    >
+                      Lihat
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={isBusy}
